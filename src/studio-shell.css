@@ -1,6 +1,14 @@
 /* Canvas-first editor shell. Loaded after styles.css / pwa.css so these
    rules win without editing those files. */
 
+.app:has(.studio.editor-shell) .app-header {
+  display: none;
+}
+
+.editor-sheet .export-panel > h3:first-child {
+  display: none;
+}
+
 .app:has(.studio.editor-shell) main {
   overflow: hidden;
   display: flex;
@@ -200,11 +208,12 @@
 
 .view-menu {
   position: absolute;
-  top: 64px;
+  top: 8px;
   right: 8px;
+  bottom: 128px;
   z-index: 40;
   width: min(320px, calc(100% - 16px));
-  max-height: calc(100% - 140px);
+  max-height: none;
   overflow: auto;
   padding: 12px;
   background: var(--bg-raise);
@@ -370,7 +379,7 @@
     padding-bottom: env(safe-area-inset-bottom);
   }
   .editor-sheet.open { transform: translateY(0); }
-  .sheet-close { display: none; }
+  .sheet-close { display: grid; }
 }
 
 /* Landscape and wide screens: right panel, canvas shrinks, dock stays visible */
@@ -384,5 +393,5 @@
     height: 100%;
   }
   .sheet-close { display: grid; }
-  .view-menu { top: 8px; }
+  .view-menu { top: 8px; bottom: 128px; }
 }

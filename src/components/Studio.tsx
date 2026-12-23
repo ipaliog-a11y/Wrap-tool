@@ -28,7 +28,6 @@ interface StudioProps {
   vehicle: Vehicle
   /** When set, open this saved design. When null, start a blank design. */
   openDesignName?: string | null
-  onSwitchVehicle: (vehicle: Vehicle, designName: string) => void
   onBack?: () => void
 }
 
@@ -37,7 +36,6 @@ type Sheet = 'layers' | 'export' | null
 export default function Studio({
   vehicle,
   openDesignName,
-  onSwitchVehicle,
   onBack,
 }: StudioProps) {
   const doc = useWrapDocument(CANVAS_SIZE)
@@ -252,7 +250,7 @@ export default function Studio({
           <strong>{designName.trim() || 'Untitled wrap'}</strong>
           <span>
             {vehicleLabel}
-            {savedAt ? ' · Autosaved ' + formatTime(savedAt) : ''}
+            {savedAt ? ' · Saved' : ''}
           </span>
         </div>
         <button
@@ -375,19 +373,11 @@ export default function Studio({
               <Icon name="close" />
             </button>
           </div>
-          <ExportPanel getCanvas={doc.exportCanvas} vehicleId={vehicle.id} />
-          <section className="panel-section">
-            <a
-              className="template-link"
-              href={templateUrl(vehicle)}
-              download
-              target="_blank"
-              rel="noreferrer"
-            >
-              <Icon name="download" />
-              Download original template
-            </a>
-          </section>
+          <ExportPanel
+            getCanvas={doc.exportCanvas}
+            vehicleId={vehicle.id}
+            templateUrl={templateUrl(vehicle)}
+          />
         </aside>
       </div>
     </div>

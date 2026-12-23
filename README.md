@@ -13,8 +13,8 @@ Built as a companion to Tesla's official [`teslamotors/custom-wraps`](https://gi
 
 ## Features
 
-### Vehicle selection
-All 12 Tesla vehicle/variant templates from the official repo, each shown with its vehicle image:
+### Gallery
+The home screen lists saved designs, then all 12 Tesla vehicle/variant templates from the official repo, each shown with its vehicle image. Continue a saved design, or start a blank wrap from a vehicle:
 
 - Cybertruck
 - Model 3
@@ -29,7 +29,7 @@ All 12 Tesla vehicle/variant templates from the official repo, each shown with i
 ### Design editor
 A canvas-based editor laid over your vehicle's official `template.png`:
 
-- **Layers** — every imported image and every piece of text becomes its own layer. Select, reorder, hide and delete them from the sidebar. Brush, eraser and fill always draw on the single Paint layer.
+- **Layers** — every imported image and every piece of text becomes its own layer. Select, reorder, hide and delete them from the Layers sheet, or from the right panel on a wide landscape screen. Brush, eraser and fill always draw on the single Paint layer.
 - **Move** — drag any layer with the Move tool. This is **non-destructive**: content dragged past the edge is hidden, not cropped, and comes back if you drag it in again.
 - **Resize** — drag the corner handles of a selected image or text layer, or use the Scale slider. Always uniform, so photos never distort.
 - **Brush** and **Eraser** with adjustable color, size, gradients and patterns
@@ -41,7 +41,7 @@ A canvas-based editor laid over your vehicle's official `template.png`:
 - **Dim non-wrap areas** toggle — shades the parts of the square the wrap doesn't cover, so your colours read at full strength exactly where they'll show on the car
 - **Grid guides** toggle for alignment
 - **Undo / Redo** — up to 30 steps covering every edit, capped at 64 MB of history
-- **Zoom / Pan** for detail work; panning is clamped so the artwork can't be lost off-screen
+- **Zoom / Pan** for detail work, including pinch zoom and two-finger pan; panning is clamped so the artwork can't be lost off-screen
 - **Autosave** — after the first Save, edits including brush strokes persist in the browser (IndexedDB). Paint is stored at full document size, and imported photos are stored as image data rather than temporary blob URLs.
 
 ### Validation & export
@@ -49,6 +49,7 @@ A canvas-based editor laid over your vehicle's official `template.png`:
 - **PNG export** — export tries a 1024² PNG, then a 512² PNG, to meet Tesla's 1 MB cap. JPEG is not offered, because the Paint Shop requires PNG. If even the 512² PNG is over 1 MB, the file is still PNG and the export check reports that it is over the limit.
 - **Export PNG** — one square PNG per wrap, which is what every vehicle template in the official repo expects
 - **3D preview** — spin the design on a simplified car before you export
+- **Share** — on phones that can share a file, send the PNG from the Export sheet. Download stays available.
 - **Check an existing PNG** — validate a wrap you made in another tool (Photoshop, Figma, etc.)
 
 ---
