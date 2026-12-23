@@ -95,6 +95,10 @@ export default function App() {
               setOpenDesignName(null)
               setVehicle(next)
             }}
+            onOpenDesign={(next, designName) => {
+              setOpenDesignName(designName)
+              setVehicle(next)
+            }}
           />
         )}
       </main>
