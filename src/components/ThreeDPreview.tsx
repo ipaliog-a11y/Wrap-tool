@@ -342,24 +342,24 @@ function modelYProfile(): THREE.Shape {
     [1.2, 1.02],
     [0.78, 1.08],
     [0.52, 1.12],
-    [0.28, 1.38],
-    [0.05, 1.58],
-    [-0.85, 1.6],
-    [-1.35, 1.52],
-    [-1.75, 1.28],
-    [-2.05, 1.12],
-    [-2.2, 1.02],
+    [0.22, 1.46],
+    [-0.02, 1.7],
+    [-1.05, 1.72],
+    [-1.55, 1.62],
+    [-1.9, 1.28],
+    [-2.1, 1.08],
+    [-2.2, 0.98],
   ])
 }
 
 function modelYGlass(): THREE.Shape {
   return shapeFrom([
     [0.48, 1.14],
-    [0.26, 1.36],
-    [0.04, 1.52],
-    [-0.82, 1.54],
-    [-1.28, 1.46],
-    [-1.62, 1.26],
+    [0.2, 1.44],
+    [-0.04, 1.62],
+    [-1.02, 1.64],
+    [-1.48, 1.54],
+    [-1.78, 1.26],
     [-1.55, 1.16],
     [-0.9, 1.12],
     [0.1, 1.12],
@@ -376,24 +376,24 @@ function modelSProfile(): THREE.Shape {
     [1.15, 0.84],
     [0.7, 0.9],
     [0.42, 0.94],
-    [0.22, 1.1],
-    [0.02, 1.26],
-    [-0.85, 1.28],
-    [-1.35, 1.16],
-    [-1.75, 1.02],
-    [-2.05, 0.96],
-    [-2.2, 0.92],
+    [0.18, 1.04],
+    [-0.02, 1.2],
+    [-0.95, 1.22],
+    [-1.45, 1.08],
+    [-1.85, 0.94],
+    [-2.08, 0.88],
+    [-2.2, 0.84],
   ])
 }
 
 function modelSGlass(): THREE.Shape {
   return shapeFrom([
     [0.38, 0.96],
-    [0.2, 1.1],
-    [0.0, 1.22],
-    [-0.82, 1.23],
-    [-1.28, 1.12],
-    [-1.62, 1.0],
+    [0.16, 1.04],
+    [-0.04, 1.16],
+    [-0.92, 1.17],
+    [-1.38, 1.04],
+    [-1.7, 0.94],
     [-1.5, 0.94],
     [-0.7, 0.94],
     [0.05, 0.94],
@@ -410,24 +410,24 @@ function modelXProfile(): THREE.Shape {
     [1.25, 0.98],
     [0.82, 1.04],
     [0.55, 1.08],
-    [0.22, 1.36],
-    [-0.05, 1.54],
-    [-0.95, 1.56],
-    [-1.45, 1.42],
-    [-1.85, 1.18],
-    [-2.08, 1.06],
-    [-2.2, 0.98],
+    [0.08, 1.28],
+    [-0.28, 1.58],
+    [-1.2, 1.64],
+    [-1.7, 1.4],
+    [-2.0, 1.1],
+    [-2.12, 0.98],
+    [-2.2, 0.9],
   ])
 }
 
 function modelXGlass(): THREE.Shape {
   return shapeFrom([
     [0.5, 1.1],
-    [0.2, 1.34],
-    [-0.06, 1.48],
-    [-0.92, 1.5],
-    [-1.38, 1.36],
-    [-1.7, 1.16],
+    [0.06, 1.26],
+    [-0.3, 1.5],
+    [-1.16, 1.56],
+    [-1.6, 1.34],
+    [-1.88, 1.1],
     [-1.58, 1.08],
     [-0.85, 1.08],
     [0.12, 1.08],
@@ -452,11 +452,11 @@ function bodySpec(kind: BodyKind): {
   glass: THREE.Shape
 } {
   if (kind === 'suv')
-    return { roof: 1.6, noseTop: 0.98, tailTop: 1.02, profile: modelYProfile(), glass: modelYGlass() }
+    return { roof: 1.72, noseTop: 0.98, tailTop: 0.98, profile: modelYProfile(), glass: modelYGlass() }
   if (kind === 'longSedan')
-    return { roof: 1.28, noseTop: 0.78, tailTop: 0.92, profile: modelSProfile(), glass: modelSGlass() }
+    return { roof: 1.22, noseTop: 0.78, tailTop: 0.84, profile: modelSProfile(), glass: modelSGlass() }
   if (kind === 'falcon')
-    return { roof: 1.56, noseTop: 0.94, tailTop: 0.98, profile: modelXProfile(), glass: modelXGlass() }
+    return { roof: 1.64, noseTop: 0.94, tailTop: 0.9, profile: modelXProfile(), glass: modelXGlass() }
   return {
     roof: CAR.sedanRoof,
     noseTop: 0.9,

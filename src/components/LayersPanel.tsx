@@ -43,20 +43,13 @@ export default function LayersPanel({ doc }: { doc: WrapDocument }) {
                   title="Select layer"
                   onClick={() => doc.select(layer.id)}
                 >
-                  {layer.name}
-                  {layer.id === doc.activePaintLayer.id && (
-                    <span className="layer-tag" title="Brush target">
-                      brush
-                    </span>
-                  )}
+                  <span className="layer-name-text">{layer.name}</span>
                 </button>
-                <button
-                  className="layer-btn"
-                  title="Duplicate layer"
-                  onClick={() => doc.duplicateLayer(layer.id)}
-                >
-                  <Icon name="plus" />
-                </button>
+                {layer.id === doc.activePaintLayer.id && (
+                  <span className="layer-tag" title="Brush target">
+                    brush
+                  </span>
+                )}
                 <button
                   className="layer-btn"
                   title="Move up"
@@ -103,6 +96,13 @@ export default function LayersPanel({ doc }: { doc: WrapDocument }) {
                       doc.renameLayer(layer.id, e.target.value)
                     }}
                   />
+                  <button
+                    type="button"
+                    className="btn secondary"
+                    onClick={() => doc.duplicateLayer(layer.id)}
+                  >
+                    Duplicate
+                  </button>
                   <label className="slider-label">
                     Opacity
                     <input
