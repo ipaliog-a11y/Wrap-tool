@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { REQUIREMENTS } from '../data/vehicles'
 import {
   exportUnder1MB,
+  resolveImageType,
   sanitizeBaseName,
   validateImage,
   ValidationResult,
@@ -32,9 +33,6 @@ function download(blob: Blob, name: string) {
   URL.revokeObjectURL(url)
 }
 
-const extensionFor = (format: string) =>
-  format === 'image/jpeg' ? '.jpg' : '.png'
-
 export default function ExportPanel({ getCanvas, vehicleId }: Props) {
   const [baseName, setBaseName] = useState('my-wrap')
   const [prepared, setPrepared] = useState<PreparedExport | null>(null)
@@ -57,9 +55,9 @@ export default function ExportPanel({ getCanvas, vehicleId }: Props) {
       setError('Nothing to export yet.')
       return null
     }
-    // Walks the PNG -> 512 PNG -> JPEG ladder until the blob fits the 1 MB cap.
+    // PNG at the document size, then 512 if needed to meet the 1 MB cap.
     const out = await exportUnder1MB(canvas)
-    const fileName = sanitizeBaseName(baseName) + extensionFor(out.format)
+    const fileName = sanitizeBaseName(baseName) + '.png'
     const result: PreparedExport = {
       fileName,
       validation: validateImage(
@@ -98,20 +96,29 @@ export default function ExportPanel({ getCanvas, vehicleId }: Props) {
     setUploadResult(null)
     setUploadName(file.name)
     const img = new Image()
+    const url = URL.createObjectURL(file)
     img.onload = () => {
-      setUploadResult(
-        validateImage(img.width, img.height, file.size, file.type, file.name),
-      )
-      URL.revokeObjectURL(img.src)
+      void file.arrayBuffer().then((bytes) => {
+        setUploadResult(
+          validateImage(
+            img.width,
+            img.height,
+            file.size,
+            resolveImageType(file.type, file.name, bytes),
+            file.name,
+          ),
+        )
+        URL.revokeObjectURL(url)
+      })
     }
     img.onerror = () => {
       setUploadResult({
         ok: false,
         checks: [{ label: 'Not a readable image', pass: false }],
       })
-      URL.revokeObjectURL(img.src)
+      URL.revokeObjectURL(url)
     }
-    img.src = URL.createObjectURL(file)
+    img.src = url
   }
 
   const sanitized = sanitizeBaseName(baseName)

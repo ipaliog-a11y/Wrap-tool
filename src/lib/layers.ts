@@ -142,11 +142,30 @@ export function buildNonWrapMask(
   const ctx = canvas.getContext('2d')!
   ctx.fillStyle = NON_WRAP_SCRIM
   ctx.fillRect(0, 0, size, size)
-  ctx.globalCompositeOperation = 'destination-out'
+
+  // Punch out only wrap panels: opaque and near-white. Grid lines and
+  // outlines are opaque but dark, and must stay under the scrim.
   const w = template.naturalWidth || template.width
   const h = template.naturalHeight || template.height
   const fit = containFit(w, h, size)
-  ctx.drawImage(template, fit.x, fit.y, w * fit.scale, h * fit.scale)
+  const sample = document.createElement('canvas')
+  sample.width = size
+  sample.height = size
+  const sctx = sample.getContext('2d')!
+  sctx.drawImage(template, fit.x, fit.y, w * fit.scale, h * fit.scale)
+  const pixels = sctx.getImageData(0, 0, size, size)
+  const data = pixels.data
+  for (let i = 0; i < data.length; i += 4) {
+    const wrap =
+      data[i + 3] > 200 && data[i] > 220 && data[i + 1] > 220 && data[i + 2] > 220
+    data[i] = 255
+    data[i + 1] = 255
+    data[i + 2] = 255
+    data[i + 3] = wrap ? 255 : 0
+  }
+  sctx.putImageData(pixels, 0, 0)
+  ctx.globalCompositeOperation = 'destination-out'
+  ctx.drawImage(sample, 0, 0)
   return canvas
 }
 

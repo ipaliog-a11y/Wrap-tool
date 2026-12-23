@@ -1,14 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Vehicle, VEHICLES, templateUrl } from '../data/vehicles'
 import { useWrapDocument } from '../lib/useWrapDocument'
-import { Layer } from '../lib/layers'
 import {
   deleteDesign,
   DesignMeta,
   getDesign,
   listDesigns,
+  materializeDesign,
   saveDesign,
-  SavedDesign,
 } from '../lib/designStore'
 import WrapCanvas from './WrapCanvas'
 import LayersPanel from './LayersPanel'
@@ -18,88 +17,6 @@ import { Icon } from './icons'
 const CANVAS_SIZE = 1024
 const AUTOSAVE_DEBOUNCE_MS = 1000
 const QUOTA_NOTICE_MS = 8000
-
-function loadImage(url: string): Promise<HTMLImageElement> {
-  return new Promise((resolve, reject) => {
-    const img = new Image()
-    img.onload = () => resolve(img)
-    img.onerror = () => reject(new Error('image load failed'))
-    img.src = url
-  })
-}
-
-/**
- * Deserialize a stored design back into live layers. Image sources are
- * decoded first so layers exist with correct bounds from the first render;
- * an unreadable image layer is dropped rather than breaking the restore.
- */
-async function materializeDesign(d: SavedDesign): Promise<Layer[]> {
-  const out: Layer[] = []
-  let nextId = 1
-  for (const sl of d.layers) {
-    if ('png' in sl) {
-      const id = nextId++
-      const canvas = document.createElement('canvas')
-      canvas.width = CANVAS_SIZE
-      canvas.height = CANVAS_SIZE
-      try {
-        const img = await loadImage(sl.png)
-        const ctx = canvas.getContext('2d')!
-        ctx.imageSmoothingEnabled = true
-        // PNG is a snapshot of the paint bitmap, not document space — draw
-        // at 0,0 so a stored layer offset is not applied twice.
-        ctx.drawImage(img, 0, 0, CANVAS_SIZE, CANVAS_SIZE)
-      } catch {
-        // Empty paint layer rather than aborting the whole restore.
-      }
-      out.push({
-        kind: 'paint',
-        id,
-        name: sl.name,
-        visible: sl.visible,
-        x: sl.x,
-        y: sl.y,
-        canvas,
-      })
-    } else if ('url' in sl) {
-      const id = nextId++
-      let source: HTMLImageElement
-      try {
-        source = await loadImage(sl.url)
-      } catch {
-        continue
-      }
-      out.push({
-        kind: 'image',
-        id,
-        name: sl.name,
-        visible: sl.visible,
-        x: sl.x,
-        y: sl.y,
-        scale: sl.scale,
-        rotation: sl.rotation,
-        source,
-        naturalW: source.naturalWidth || source.width,
-        naturalH: source.naturalHeight || source.height,
-      })
-    } else {
-      const id = nextId++
-      out.push({
-        kind: 'text',
-        id,
-        name: sl.name,
-        visible: sl.visible,
-        x: sl.x,
-        y: sl.y,
-        text: sl.text,
-        color: sl.color,
-        fontSize: sl.fontSize,
-        rotation: sl.rotation,
-      })
-    }
-  }
-  return out
-}
 
 function formatTime(ts: number): string {
   try {
@@ -114,7 +31,18 @@ function formatTime(ts: number): string {
   }
 }
 
-export default function Studio({ vehicle }: { vehicle: Vehicle }) {
+interface StudioProps {
+  vehicle: Vehicle
+  /** When set, open this saved design instead of the latest one for the vehicle. */
+  openDesignName?: string | null
+  onSwitchVehicle: (vehicle: Vehicle, designName: string) => void
+}
+
+export default function Studio({
+  vehicle,
+  openDesignName,
+  onSwitchVehicle,
+}: StudioProps) {
   const doc = useWrapDocument(CANVAS_SIZE)
 
   const [designName, setDesignName] = useState('')
@@ -129,16 +57,23 @@ export default function Studio({ vehicle }: { vehicle: Vehicle }) {
   const nameRef = useRef(designName)
   nameRef.current = designName
   const dirty = useRef(false)
-  const skipAutosaveRef = useRef(false)
+  const autosaveReady = useRef(false)
+  const skipAutosaveRef = useRef(true)
   const timer = useRef<number | null>(null)
   const quotaTimer = useRef<number | null>(null)
+  const objectUrls = useRef<string[]>([])
+  const vehicleRef = useRef(vehicle)
+  vehicleRef.current = vehicle
+
+  const revokeUrls = () => {
+    for (const url of objectUrls.current) URL.revokeObjectURL(url)
+    objectUrls.current = []
+  }
 
   const refreshDesigns = useCallback(() => {
-    try {
-      setDesigns(listDesigns())
-    } catch {
-      // Storage unavailable; the list just stays empty.
-    }
+    void listDesigns()
+      .then(setDesigns)
+      .catch(() => undefined)
   }, [])
 
   useEffect(() => {
@@ -154,69 +89,105 @@ export default function Studio({ vehicle }: { vehicle: Vehicle }) {
     )
   }, [])
 
+  const persistNow = useCallback(async () => {
+    if (timer.current) {
+      window.clearTimeout(timer.current)
+      timer.current = null
+    }
+    if (!dirty.current || !autosaveReady.current) return
+    const name = nameRef.current.trim()
+    if (!name) return
+    dirty.current = false
+    const current = vehicleRef.current
+    const ok = await saveDesign(
+      current.id,
+      current.name,
+      name,
+      docRef.current.layers,
+      () =>
+        flashStorageError(
+          'Storage is full - the design could not be autosaved. Delete old designs or export the wrap.',
+        ),
+    )
+    if (ok) setSavedAt(Date.now())
+    else dirty.current = true
+  }, [flashStorageError])
+
   const scheduleAutosave = useCallback(() => {
     if (timer.current) window.clearTimeout(timer.current)
     timer.current = window.setTimeout(() => {
-      const d = docRef.current
-      if (!dirty.current) return
-      dirty.current = false
-      const ok = saveDesign(
-        vehicle.id,
-        vehicle.name,
-        nameRef.current,
-        d.layers,
-        () =>
-          flashStorageError(
-            'Storage is full - the design could not be autosaved. Delete old designs or export the wrap.',
-          ),
-      )
-      if (ok) setSavedAt(Date.now())
+      timer.current = null
+      void persistNow()
     }, AUTOSAVE_DEBOUNCE_MS)
-  }, [vehicle, flashStorageError])
+  }, [persistNow])
 
   const markDirty = useCallback(() => {
+    if (!autosaveReady.current) return
+    if (!nameRef.current.trim()) return
     dirty.current = true
     scheduleAutosave()
   }, [scheduleAutosave])
 
   useEffect(() => {
-    if (doc.contentTick === 0) return
     if (skipAutosaveRef.current) {
       skipAutosaveRef.current = false
       return
     }
-    if (!nameRef.current.trim()) return
     markDirty()
-  }, [doc.layers, doc.contentTick, markDirty])
+  }, [doc.layers, doc.contentTick, doc.paintRevision, markDirty])
+
+  const applyDesign = useCallback(
+    async (vehicleId: string, name: string, savedAtValue: number) => {
+      const d = await getDesign(vehicleId, name)
+      if (!d) return
+      const restored = await materializeDesign(d, CANVAS_SIZE)
+      revokeUrls()
+      objectUrls.current = restored.objectUrls
+      skipAutosaveRef.current = true
+      docRef.current.loadDesign(restored.layers, null)
+      setDesignName(d.name)
+      setSavedAt(savedAtValue)
+      autosaveReady.current = true
+      dirty.current = false
+    },
+    [],
+  )
 
   useEffect(() => {
     let cancelled = false
-    const list = listDesigns().filter((m) => m.vehicleId === vehicle.id)
-    if (list.length > 0) {
-      const meta = list[0]
-      const d = getDesign(vehicle.id, meta.name)
-      if (d) {
-        materializeDesign(d)
-          .then((layers) => {
-            if (cancelled) return
-            skipAutosaveRef.current = true
-            doc.loadDesign(layers, null)
-            setDesignName(meta.name)
-            setSavedAt(d.savedAt)
-          })
-          .catch(() => undefined)
-      }
-    }
+    void (async () => {
+      const list = (await listDesigns()).filter((m) => m.vehicleId === vehicle.id)
+      const meta = openDesignName
+        ? list.find((m) => m.name === openDesignName) ?? list[0]
+        : list[0]
+      if (!meta || cancelled) return
+      await applyDesign(vehicle.id, meta.name, meta.savedAt)
+    })()
     return () => {
       cancelled = true
-      if (timer.current) window.clearTimeout(timer.current)
+      void persistNow().finally(() => revokeUrls())
     }
-  }, [vehicle])
+  }, [vehicle, openDesignName, applyDesign, persistNow])
+
+  useEffect(() => {
+    const flush = () => {
+      void persistNow()
+    }
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') flush()
+    }
+    window.addEventListener('pagehide', flush)
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      window.removeEventListener('pagehide', flush)
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
+  }, [persistNow])
 
   const onSaveAs = () => {
     const name = designName.trim()
     if (!name) return
-    const ok = saveDesign(
+    void saveDesign(
       vehicle.id,
       vehicle.name,
       name,
@@ -225,16 +196,23 @@ export default function Studio({ vehicle }: { vehicle: Vehicle }) {
         flashStorageError(
           'Storage is full - the design could not be saved. Delete old designs or export the wrap.',
         ),
-    )
-    if (ok) {
+    ).then((ok) => {
+      if (!ok) return
       setSavedAt(Date.now())
       setDesignName(name)
+      autosaveReady.current = true
       dirty.current = false
       refreshDesigns()
-    }
+    })
   }
 
   const onNewDesign = () => {
+    dirty.current = false
+    autosaveReady.current = false
+    if (timer.current) {
+      window.clearTimeout(timer.current)
+      timer.current = null
+    }
     doc.clearAll()
     setDesignName('')
     setSavedAt(null)
@@ -242,21 +220,18 @@ export default function Studio({ vehicle }: { vehicle: Vehicle }) {
   }
 
   const onLoadDesign = (m: DesignMeta) => {
-    const d = getDesign(m.vehicleId, m.name)
-    if (!d) return
-    materializeDesign(d)
-      .then((layers) => {
-        skipAutosaveRef.current = true
-        doc.loadDesign(layers, null)
-        setDesignName(d.name)
-        setSavedAt(d.savedAt)
-      })
-      .catch(() => undefined)
+    if (m.vehicleId !== vehicle.id) {
+      const next = VEHICLES.find((v) => v.id === m.vehicleId)
+      if (next) {
+        void persistNow().then(() => onSwitchVehicle(next, m.name))
+      }
+      return
+    }
+    void persistNow().then(() => applyDesign(m.vehicleId, m.name, m.savedAt))
   }
 
   const onDeleteDesign = (m: DesignMeta) => {
-    deleteDesign(m.vehicleId, m.name)
-    refreshDesigns()
+    void deleteDesign(m.vehicleId, m.name).then(refreshDesigns)
   }
 
   const vehicleLabel = (v: Vehicle) =>

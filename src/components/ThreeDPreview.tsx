@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { Icon } from './icons'
+import { mapForVehicle, Region, WrapMap } from '../lib/wrapMaps'
 
 interface Props {
   canvas: HTMLCanvasElement
@@ -9,63 +10,6 @@ interface Props {
   /** Vehicle folder id, used to pick the matching template net. */
   vehicleId?: string
 }
-
-/**
- * A sub-region of the 1024x1024 wrap design, in canvas fractions. x/y is the
- * top-left corner (image coordinates, y grows downward), w/h the size.
- */
-interface Region {
-  x: number
-  y: number
-  w: number
-  h: number
-}
-
-/**
- * Where each car panel lands on the flat design, measured from Tesla's real
- * template nets (white = wrap-covered area, everything else is non-wrap).
- *
- *  side  - the dominant central side profile (front of the car at its left
- *          edge, rear at its right edge).
- *  front - the nose face strip, to the left of the side panel.
- *  rear  - the tail face strip, to the right of the side panel.
- *  roof  - the top band that folds onto the deck / roof.
- *
- * The sedan net (model3, a square 1024x1024 template) is the default and
- * matches the other sedans and SUVs. The Cybertruck net is 1024x768 and the
- * app contains it into the square design at scale 1 with a 128px (0.125)
- * top offset, so its regions are pre-mapped into canvas fractions
- * (x = tx, y = ty + 0.125).
- *
- * These fractions are verified against the nets and are intentionally NOT
- * adjusted for the geometry rebuild: both nets are drawn side-on with the
- * nose at the left edge, and the rebuilt flanks (the extrude caps) are the
- * full side profile, so the same region still covers the same panels.
- */
-export interface WrapMap {
-  side: Region
-  front: Region
-  rear: Region
-  roof: Region
-}
-
-const SEDAN_MAP: WrapMap = {
-  side: { x: 0.25, y: 0.16, w: 0.5, h: 0.51 },
-  front: { x: 0.03, y: 0.36, w: 0.21, h: 0.44 },
-  rear: { x: 0.77, y: 0.36, w: 0.21, h: 0.44 },
-  roof: { x: 0.25, y: 0.02, w: 0.5, h: 0.15 },
-}
-
-const TRUCK_MAP: WrapMap = {
-  side: { x: 0.114, y: 0.384, w: 0.805, h: 0.479 },
-  front: { x: 0.016, y: 0.385, w: 0.082, h: 0.478 },
-  rear: { x: 0.89, y: 0.384, w: 0.108, h: 0.474 },
-  roof: { x: 0.0, y: 0.125, w: 1.0, h: 0.279 },
-}
-
-/** Pick a net by vehicle folder id; every sedan/SUV uses the sedan map. */
-export const mapForVehicle = (vehicleId?: string): WrapMap =>
-  vehicleId === 'cybertruck' ? TRUCK_MAP : SEDAN_MAP
 
 // Car dimensions in world units (proportions ~ 4.4 : 1.9 : 1.4).
 const CAR = {
@@ -130,39 +74,61 @@ function makeWallUV(
   map: WrapMap,
   opts: { depth: number; topY: number; noseTopY: number; tailTopY: number },
 ) {
-  const { side, front, rear, roof } = map
+  const { front, rear, roof } = map
   const L = CAR.length
   const g = CAR.ground
   const clamp01 = (v: number) => Math.min(1, Math.max(0, v))
 
+  const flankUv = (
+    region: Region,
+    carX: number,
+    carY: number,
+    topY: number,
+    rockerAtMin: boolean,
+  ): THREE.Vector2 => {
+    const lengthT = clamp01((carX + 2.2) / L) // 0 tail, 1 nose
+    const heightT = clamp01((carY - g) / (topY - g)) // 0 rocker, 1 roof
+    let u: number
+    let vImg: number
+    if (map.sideNose === 'top') {
+      // Upright side panel: nose at the top, rocker on the outer edge.
+      vImg = region.y + (1 - lengthT) * region.h
+      u = rockerAtMin
+        ? region.x + heightT * region.w
+        : region.x + region.w - heightT * region.w
+    } else {
+      // Flat side panel: nose at the left, rocker on the outer edge.
+      u = region.x + (1 - lengthT) * region.w
+      vImg = rockerAtMin
+        ? region.y + heightT * region.h
+        : region.y + region.h - heightT * region.h
+    }
+    return new THREE.Vector2(u, 1 - vImg)
+  }
+
   const pt = (x: number, y: number, z: number, seg: 0 | 1 | 2 | 3): THREE.Vector2 => {
     const tf = clamp01(z / opts.depth) // 0 = car-left, 1 = car-right
     if (seg === 0) {
-      // nose strip
+      // Front bumper band sits across the top of the net.
       return new THREE.Vector2(
-        front.x + front.w * (1 - tf),
+        front.x + front.w * tf,
         1 - (front.y + front.h) + ((y - g) / (opts.noseTopY - g)) * front.h,
       )
     }
     if (seg === 1) {
-      // tail strip
       return new THREE.Vector2(
         rear.x + rear.w * tf,
         1 - (rear.y + rear.h) + ((y - g) / (opts.tailTopY - g)) * rear.h,
       )
     }
     if (seg === 2) {
-      // hood / windshield rake / roof / fastback / trunk top run
-      return new THREE.Vector2(
-        roof.x + ((2.2 - x) / L) * roof.w,
-        1 - (roof.y + roof.h) + roof.h * tf,
-      )
+      // Top view: nose at the top of the net, car-left at the left of the panel.
+      const lengthT = clamp01((x + 2.2) / L)
+      const vImg = roof.y + (1 - lengthT) * roof.h
+      return new THREE.Vector2(roof.x + roof.w * tf, 1 - vImg)
     }
-    // rocker + arches: same mapping as the flanks
-    return new THREE.Vector2(
-      side.x + ((2.2 - x) / L) * side.w,
-      1 - (side.y + side.h) + ((y - g) / (opts.topY - g)) * side.h,
-    )
+    const left = tf < 0.5
+    return flankUv(left ? map.left : map.right, x, y, opts.topY, left)
   }
 
   return {
@@ -215,9 +181,9 @@ function makeWallUV(
  * box model used (nose at +x, right flank unmirrored).
  */
 function remapCapUVs(geo: THREE.ExtrudeGeometry, map: WrapMap, topY: number) {
-  const side = map.side
   const L = CAR.length
   const g = CAR.ground
+  const clamp01 = (v: number) => Math.min(1, Math.max(0, v))
   const g0 = geo.groups[0]
   const pos = geo.getAttribute('position') as THREE.BufferAttribute
   const uv = geo.getAttribute('uv') as THREE.BufferAttribute
@@ -226,11 +192,27 @@ function remapCapUVs(geo: THREE.ExtrudeGeometry, map: WrapMap, topY: number) {
     const y = pos.getY(i)
     const z = pos.getZ(i)
     if (Math.abs(z) < 0.3) continue // verts shared with wall layers
-    uv.setXY(
-      i,
-      side.x + ((2.2 - x) / L) * side.w,
-      1 - (side.y + side.h) + ((y - g) / (topY - g)) * side.h,
-    )
+    // After the body is centred, negative z is the car-left flank.
+    const left = z < 0
+    const region = left ? map.left : map.right
+    const lengthT = clamp01((x + 2.2) / L)
+    const heightT = clamp01((y - g) / (topY - g))
+    let u: number
+    let vImg: number
+    if (map.sideNose === 'top') {
+      vImg = region.y + (1 - lengthT) * region.h
+      u = left
+        ? region.x + heightT * region.w
+        : region.x + region.w - heightT * region.w
+    } else {
+      u = region.x + (1 - lengthT) * region.w
+      // Truck net: left flank is the top panel (rocker at the outer top),
+      // right flank is the bottom panel (rocker at the outer bottom).
+      vImg = left
+        ? region.y + heightT * region.h
+        : region.y + region.h - heightT * region.h
+    }
+    uv.setXY(i, u, 1 - vImg)
   }
   uv.needsUpdate = true
 }
@@ -537,7 +519,7 @@ function shadowTexture(): THREE.CanvasTexture {
 /**
  * Turntable preview of the current design on a stylized car. The design
  * canvas is sampled per face with the vehicle's template net (see
- * SEDAN_MAP / TRUCK_MAP); the glass stays dark. The camera is framed from
+ * the measured panel map for that vehicle); the glass stays dark. The camera is framed from
  * the model's bounding sphere rather than a hardcoded distance, so future
  * geometry changes still fit the viewport on open.
  */
