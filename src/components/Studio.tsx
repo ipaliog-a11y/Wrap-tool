@@ -1,14 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Vehicle, VEHICLES, templateUrl } from '../data/vehicles'
+import { Vehicle, templateUrl } from '../data/vehicles'
 import { useWrapDocument } from '../lib/useWrapDocument'
-import {
-  deleteDesign,
-  DesignMeta,
-  getDesign,
-  listDesigns,
-  materializeDesign,
-  saveDesign,
-} from '../lib/designStore'
+import { getDesign, materializeDesign, saveDesign } from '../lib/designStore'
 import WrapCanvas from './WrapCanvas'
 import LayersPanel from './LayersPanel'
 import ExportPanel from './ExportPanel'
@@ -33,24 +26,28 @@ function formatTime(ts: number): string {
 
 interface StudioProps {
   vehicle: Vehicle
-  /** When set, open this saved design instead of the latest one for the vehicle. */
+  /** When set, open this saved design. When null, start a blank design. */
   openDesignName?: string | null
   onSwitchVehicle: (vehicle: Vehicle, designName: string) => void
+  onBack?: () => void
 }
+
+type Sheet = 'layers' | 'export' | null
 
 export default function Studio({
   vehicle,
   openDesignName,
   onSwitchVehicle,
+  onBack,
 }: StudioProps) {
   const doc = useWrapDocument(CANVAS_SIZE)
 
   const [designName, setDesignName] = useState('')
   const [savedAt, setSavedAt] = useState<number | null>(null)
-  const [designs, setDesigns] = useState<DesignMeta[]>([])
   const [storageError, setStorageError] = useState('')
   const [confirmNew, setConfirmNew] = useState(false)
-  const [panelOpen, setPanelOpen] = useState(false)
+  const [sheet, setSheet] = useState<Sheet>(null)
+  const [viewOpen, setViewOpen] = useState(false)
 
   const docRef = useRef(doc)
   docRef.current = doc
@@ -69,16 +66,6 @@ export default function Studio({
     for (const url of objectUrls.current) URL.revokeObjectURL(url)
     objectUrls.current = []
   }
-
-  const refreshDesigns = useCallback(() => {
-    void listDesigns()
-      .then(setDesigns)
-      .catch(() => undefined)
-  }, [])
-
-  useEffect(() => {
-    refreshDesigns()
-  }, [refreshDesigns])
 
   const flashStorageError = useCallback((msg: string) => {
     setStorageError(msg)
@@ -156,12 +143,14 @@ export default function Studio({
   useEffect(() => {
     let cancelled = false
     void (async () => {
-      const list = (await listDesigns()).filter((m) => m.vehicleId === vehicle.id)
-      const meta = openDesignName
-        ? list.find((m) => m.name === openDesignName) ?? list[0]
-        : list[0]
-      if (!meta || cancelled) return
-      await applyDesign(vehicle.id, meta.name, meta.savedAt)
+      if (!openDesignName) {
+        autosaveReady.current = false
+        dirty.current = false
+        return
+      }
+      const d = await getDesign(vehicle.id, openDesignName)
+      if (!d || cancelled) return
+      await applyDesign(vehicle.id, d.name, d.savedAt)
     })()
     return () => {
       cancelled = true
@@ -202,7 +191,6 @@ export default function Studio({
       setDesignName(name)
       autosaveReady.current = true
       dirty.current = false
-      refreshDesigns()
     })
   }
 
@@ -217,175 +205,190 @@ export default function Studio({
     setDesignName('')
     setSavedAt(null)
     setConfirmNew(false)
+    setViewOpen(false)
   }
 
-  const onLoadDesign = (m: DesignMeta) => {
-    if (m.vehicleId !== vehicle.id) {
-      const next = VEHICLES.find((v) => v.id === m.vehicleId)
-      if (next) {
-        void persistNow().then(() => onSwitchVehicle(next, m.name))
-      }
-      return
-    }
-    void persistNow().then(() => applyDesign(m.vehicleId, m.name, m.savedAt))
+  const handleBack = () => {
+    void persistNow().then(() => {
+      if (onBack) onBack()
+    })
   }
 
-  const onDeleteDesign = (m: DesignMeta) => {
-    void deleteDesign(m.vehicleId, m.name).then(refreshDesigns)
-  }
-
-  const vehicleLabel = (v: Vehicle) =>
-    v.name + (v.variant ? ' — ' + v.variant : '')
+  const vehicleLabel =
+    vehicle.name + (vehicle.variant ? ' — ' + vehicle.variant : '')
 
   useEffect(() => {
-    if (!panelOpen) return
+    if (!sheet && !viewOpen) return
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setPanelOpen(false)
+      if (e.key === 'Escape') {
+        setSheet(null)
+        setViewOpen(false)
+        setConfirmNew(false)
+      }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [panelOpen])
+  }, [sheet, viewOpen])
+
+  const closeSheet = () => setSheet(null)
 
   return (
-    <div className={'studio' + (panelOpen ? ' panel-open' : '')}>
-      {panelOpen && (
+    <div
+      className={
+        'studio editor-shell' + (sheet ? ' sheet-open inspecting' : '')
+      }
+    >
+      <header className="editor-top">
         <button
-          className="panel-backdrop"
-          aria-label="Close panel"
-          onClick={() => setPanelOpen(false)}
-        />
-      )}
-      <aside className={'studio-side' + (panelOpen ? ' open' : '')}>
-        <div className="studio-side-head">
-          <h2>Layers & export</h2>
-          <button
-            className="layer-btn"
-            title="Close panel"
-            onClick={() => setPanelOpen(false)}
-          >
-            <Icon name="close" />
-          </button>
+          type="button"
+          className="editor-icon-btn"
+          aria-label="Back"
+          title="Back"
+          onClick={handleBack}
+        >
+          ←
+        </button>
+        <div className="editor-title">
+          <strong>{designName.trim() || 'Untitled wrap'}</strong>
+          <span>
+            {vehicleLabel}
+            {savedAt ? ' · Autosaved ' + formatTime(savedAt) : ''}
+          </span>
         </div>
-        <section className="panel-section">
-          <h3>My designs</h3>
-          <div className="row">
-            <input
-              className="text-input design-name"
-              type="text"
-              value={designName}
-              onChange={(e) => setDesignName(e.target.value)}
-              maxLength={30}
-              placeholder="Design name"
-              aria-label="Design name"
-            />
-            <button
-              className="tool"
-              title="Save under the chosen name"
-              onClick={onSaveAs}
-              disabled={!designName.trim()}
-            >
-              <Icon name="save" />
-              Save
-            </button>
-          </div>
-          <div className="row">
-            {confirmNew ? (
-              <button
-                className="tool danger"
-                title="Start a blank design"
-                onClick={onNewDesign}
-              >
-                Confirm new design?
-              </button>
-            ) : (
-              <button
-                className="tool"
-                title="Clear the canvas and start fresh"
-                onClick={() => setConfirmNew(true)}
-              >
-                <Icon name="new" />
-                New
-              </button>
-            )}
-            {savedAt && (
-              <span className="autosaved" title="Last autosave">
-                Autosaved {formatTime(savedAt)}
-              </span>
-            )}
-          </div>
-          {storageError && (
-            <div className="notice notice-inline">
-              {storageError}
-              <button className="link" onClick={() => setStorageError('')}>
-                dismiss
-              </button>
-            </div>
-          )}
-          <div className="design-list">
-            {designs.map((m) => {
-              const v = VEHICLES.find((x) => x.id === m.vehicleId)
-              return (
-                <div className="design-row" key={m.vehicleId + ':' + m.name}>
-                  <button
-                    className="design-name-btn"
-                    title={'Load "' + m.name + '"'}
-                    onClick={() => onLoadDesign(m)}
-                  >
-                    <span className="design-title">{m.name}</span>
-                    <span className="design-meta">
-                      {v ? vehicleLabel(v) : m.vehicleName || m.vehicleId}
-                      {' \u00b7 '}
-                      {formatTime(m.savedAt)}
-                    </span>
-                  </button>
-                  <button
-                    className="layer-btn danger"
-                    title="Delete design"
-                    onClick={() => onDeleteDesign(m)}
-                  >
-                    <Icon name="trash" />
-                  </button>
-                </div>
-              )
-            })}
-            {designs.length === 0 && (
-              <p className="hint">
-                Nothing saved yet. Give the design a name and hit Save —
-                after that, drawing autosaves.
-              </p>
-            )}
-          </div>
-        </section>
-        <section className="panel-section">
-          <h3>Template</h3>
-          <a
-            className="template-link"
-            href={templateUrl(vehicle)}
-            download
-            target="_blank"
-            rel="noreferrer"
-          >
-            <Icon name="download" />
-            Download original template PNG
-          </a>
-          <p className="hint">
-            The white areas on the template are the wrap-covered panels. Your
-            design is exported at {CANVAS_SIZE}x{CANVAS_SIZE} as PNG.
-          </p>
-        </section>
-        <LayersPanel doc={doc} />
-        <ExportPanel getCanvas={doc.exportCanvas} vehicleId={vehicle.id} />
-      </aside>
-      <div className="studio-main">
         <button
-          className="panel-toggle"
-          title="Open layers, save and export"
-          onClick={() => setPanelOpen(true)}
+          type="button"
+          className="editor-icon-btn"
+          aria-label="Undo"
+          title="Undo"
+          disabled={!doc.canUndo}
+          onClick={doc.undo}
+        >
+          <Icon name="undo" />
+        </button>
+        <button
+          type="button"
+          className="editor-icon-btn"
+          aria-label="Redo"
+          title="Redo"
+          disabled={!doc.canRedo}
+          onClick={doc.redo}
+        >
+          <Icon name="redo" />
+        </button>
+        <button
+          type="button"
+          className="editor-icon-btn"
+          aria-label="View options"
+          title="View"
+          aria-expanded={viewOpen}
+          onClick={() => {
+            setViewOpen((o) => !o)
+            setSheet(null)
+          }}
         >
           <Icon name="menu" />
-          Layers & export
         </button>
-        <WrapCanvas vehicle={vehicle} doc={doc} />
+        <button
+          type="button"
+          className="editor-export-btn"
+          onClick={() => {
+            setSheet('export')
+            setViewOpen(false)
+          }}
+        >
+          Export
+        </button>
+      </header>
+      {storageError && (
+        <div className="notice editor-notice">
+          {storageError}
+          <button className="link" onClick={() => setStorageError('')}>
+            dismiss
+          </button>
+        </div>
+      )}
+      <div className="editor-body">
+        <div className="canvas-col">
+          <WrapCanvas
+            vehicle={vehicle}
+            doc={doc}
+            onOpenLayers={() => {
+              setSheet('layers')
+              setViewOpen(false)
+            }}
+            viewOpen={viewOpen}
+            onCloseView={() => {
+              setViewOpen(false)
+              setConfirmNew(false)
+            }}
+            designName={designName}
+            onDesignNameChange={setDesignName}
+            onSaveAs={onSaveAs}
+            confirmNew={confirmNew}
+            onRequestNew={() => setConfirmNew(true)}
+            onConfirmNew={onNewDesign}
+            savedAt={savedAt}
+            formatSavedAt={formatTime}
+          />
+        </div>
+        {sheet && (
+          <button
+            type="button"
+            className="sheet-backdrop open"
+            aria-label="Close panel"
+            onClick={closeSheet}
+          />
+        )}
+        <aside
+          className={'editor-sheet' + (sheet === 'layers' ? ' open' : '')}
+          aria-hidden={sheet !== 'layers'}
+          aria-label="Layers"
+        >
+          <div className="sheet-handle" />
+          <div className="sheet-head">
+            <h3>Layers</h3>
+            <button
+              type="button"
+              className="editor-icon-btn sheet-close"
+              aria-label="Close layers"
+              onClick={closeSheet}
+            >
+              <Icon name="close" />
+            </button>
+          </div>
+          <LayersPanel doc={doc} />
+        </aside>
+        <aside
+          className={'editor-sheet' + (sheet === 'export' ? ' open' : '')}
+          aria-hidden={sheet !== 'export'}
+          aria-label="Export"
+        >
+          <div className="sheet-handle" />
+          <div className="sheet-head">
+            <h3>Export</h3>
+            <button
+              type="button"
+              className="editor-icon-btn sheet-close"
+              aria-label="Close export"
+              onClick={closeSheet}
+            >
+              <Icon name="close" />
+            </button>
+          </div>
+          <ExportPanel getCanvas={doc.exportCanvas} vehicleId={vehicle.id} />
+          <section className="panel-section">
+            <a
+              className="template-link"
+              href={templateUrl(vehicle)}
+              download
+              target="_blank"
+              rel="noreferrer"
+            >
+              <Icon name="download" />
+              Download original template
+            </a>
+          </section>
+        </aside>
       </div>
     </div>
   )
