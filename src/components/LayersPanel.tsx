@@ -8,7 +8,6 @@ export default function LayersPanel({ doc }: { doc: WrapDocument }) {
 
   return (
     <section className="panel-section">
-      <h3>Layers</h3>
       <button className="btn secondary add-layer" onClick={doc.addPaintLayer}>
         <Icon name="plus" />
         Add paint layer

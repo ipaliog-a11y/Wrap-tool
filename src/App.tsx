@@ -83,9 +83,9 @@ export default function App() {
             key={vehicle.id}
             vehicle={vehicle}
             openDesignName={openDesignName}
-            onSwitchVehicle={(next, designName) => {
-              setOpenDesignName(designName)
-              setVehicle(next)
+            onBack={() => {
+              setOpenDesignName(null)
+              setVehicle(null)
             }}
           />
         ) : (
@@ -93,6 +93,10 @@ export default function App() {
             vehicles={VEHICLES}
             onSelect={(next) => {
               setOpenDesignName(null)
+              setVehicle(next)
+            }}
+            onOpenDesign={(next, designName) => {
+              setOpenDesignName(designName)
               setVehicle(next)
             }}
           />
