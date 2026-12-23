@@ -1,0 +1,105 @@
+/* Export surface: works in the current sidebar, a right panel, or a narrow
+   bottom sheet. Scoped to .export-panel so the rest of the editor is unchanged. */
+.export-panel {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  overflow-x: hidden;
+  box-sizing: border-box;
+}
+
+.export-panel h3,
+.export-panel p,
+.export-panel .field,
+.export-panel .hint,
+.export-panel .warn,
+.export-panel .steps,
+.export-panel .checks {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.export-panel .field {
+  min-width: 0;
+}
+
+.export-panel .field input {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  box-sizing: border-box;
+}
+
+.export-meta {
+  margin: 0 0 10px;
+}
+
+.export-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  margin: 12px 0;
+}
+
+.export-panel .export-action,
+.export-panel .file-btn.export-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  height: auto;
+  padding: 10px 14px;
+  box-sizing: border-box;
+  flex: none;
+  white-space: normal;
+  text-align: center;
+}
+
+.export-panel .checks {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+}
+
+.export-panel .check-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.export-panel .check-line .dot {
+  margin-top: 5px;
+  transform: none;
+}
+
+.export-panel .upload-status {
+  overflow-wrap: anywhere;
+}
+
+.export-template-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  max-width: 100%;
+  margin-top: 8px;
+}
+
+.export-panel .steps {
+  padding-left: 18px;
+}
+
+.export-panel hr {
+  margin: 18px 0;
+}
