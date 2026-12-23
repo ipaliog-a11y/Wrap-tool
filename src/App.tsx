@@ -87,6 +87,10 @@ export default function App() {
               setOpenDesignName(designName)
               setVehicle(next)
             }}
+            onBack={() => {
+              setOpenDesignName(null)
+              setVehicle(null)
+            }}
           />
         ) : (
           <VehiclePicker

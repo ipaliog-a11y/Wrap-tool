@@ -47,6 +47,17 @@ type TemplateStatus = 'loading' | 'ready' | 'error'
 interface Props {
   vehicle: Vehicle
   doc: WrapDocument
+  onOpenLayers: () => void
+  viewOpen: boolean
+  onCloseView: () => void
+  designName: string
+  onDesignNameChange: (name: string) => void
+  onSaveAs: () => void
+  confirmNew: boolean
+  onRequestNew: () => void
+  onConfirmNew: () => void
+  savedAt: number | null
+  formatSavedAt: (ts: number) => string
 }
 
 // Keep the artwork inside the viewport: centred while it fits, and never
@@ -92,7 +103,21 @@ const STYLE_LABEL: Record<PaintStyle['kind'], string> = {
   pattern: 'Pattern',
 }
 
-export default function WrapCanvas({ vehicle, doc }: Props) {
+export default function WrapCanvas({
+  vehicle,
+  doc,
+  onOpenLayers,
+  viewOpen,
+  onCloseView,
+  designName,
+  onDesignNameChange,
+  onSaveAs,
+  confirmNew,
+  onRequestNew,
+  onConfirmNew,
+  savedAt,
+  formatSavedAt,
+}: Props) {
   const canvasSize = doc.canvasSize
   const displayRef = useRef<HTMLCanvasElement>(null)
   const templateImgRef = useRef<HTMLImageElement | null>(null)
@@ -117,6 +142,25 @@ export default function WrapCanvas({ vehicle, doc }: Props) {
   const panning = useRef(false)
   const panStart = useRef({ x: 0, y: 0, ox: 0, oy: 0 })
   const lastPoint = useRef<{ x: number; y: number } | null>(null)
+  const pendingDraw = useRef<{
+    p: { x: number; y: number }
+    erase: boolean
+  } | null>(null)
+  const pendingFill = useRef<{ x: number; y: number } | null>(null)
+  const pendingText = useRef<{ x: number; y: number } | null>(null)
+  const gestureCommitted = useRef(false)
+  const pointers = useRef(new Map<number, { x: number; y: number }>())
+  const pinch = useRef<{
+    dist: number
+    midX: number
+    midY: number
+    zoom: number
+    offset: { x: number; y: number }
+  } | null>(null)
+  const zoomRef = useRef(zoom)
+  zoomRef.current = zoom
+  const offsetRef = useRef(offset)
+  offsetRef.current = offset
   const dragStart = useRef<{
     x: number
     y: number
@@ -154,7 +198,6 @@ export default function WrapCanvas({ vehicle, doc }: Props) {
       const next = clampOffset(o, zoom)
       return next.x === o.x && next.y === o.y ? o : next
     })
-    if (zoom <= 1) setTool((t) => (t === 'pan' ? 'brush' : t))
   }, [zoom])
 
   useEffect(() => {
@@ -454,8 +497,100 @@ export default function WrapCanvas({ vehicle, doc }: Props) {
     if (mirror) fillRegion(canvasSize - px, py)
   }
 
+  const canvasPoint = (clientX: number, clientY: number) => {
+    const display = displayRef.current!
+    const rect = display.getBoundingClientRect()
+    const scaleX = display.width / rect.width
+    const scaleY = display.height / rect.height
+    return {
+      x: (clientX - rect.left) * scaleX,
+      y: (clientY - rect.top) * scaleY,
+    }
+  }
+
+  const zoomAt = (
+    px: number,
+    py: number,
+    oldZoom: number,
+    nextZoom: number,
+    oldOffset: { x: number; y: number },
+  ) => {
+    const oldScale = (DISPLAY_SIZE / canvasSize) * oldZoom
+    const newScale = (DISPLAY_SIZE / canvasSize) * nextZoom
+    const dx = (px - oldOffset.x) / oldScale
+    const dy = (py - oldOffset.y) / oldScale
+    return {
+      x: px - dx * newScale,
+      y: py - dy * newScale,
+    }
+  }
+
+  const endGesture = () => {
+    drawing.current = false
+    lastPoint.current = null
+    panning.current = false
+    dragStart.current = null
+    resizeStart.current = null
+    rotateStart.current = null
+    pendingDraw.current = null
+    pendingFill.current = null
+    pendingText.current = null
+    gestureCommitted.current = false
+  }
+
+  const beginPinch = () => {
+    const pts = [...pointers.current.values()]
+    if (pts.length < 2) return
+    const a = pts[0]
+    const b = pts[1]
+    const pa = canvasPoint(a.x, a.y)
+    const pb = canvasPoint(b.x, b.y)
+    pinch.current = {
+      dist: Math.hypot(pb.x - pa.x, pb.y - pa.y) || 1,
+      midX: (pa.x + pb.x) / 2,
+      midY: (pa.y + pb.y) / 2,
+      zoom: zoomRef.current,
+      offset: { ...offsetRef.current },
+    }
+    if (gestureCommitted.current) {
+      doc.undo()
+    }
+    endGesture()
+  }
+
+  const updatePinch = () => {
+    const start = pinch.current
+    if (!start) return
+    const pts = [...pointers.current.values()]
+    if (pts.length < 2) return
+    const a = pts[0]
+    const b = pts[1]
+    const pa = canvasPoint(a.x, a.y)
+    const pb = canvasPoint(b.x, b.y)
+    const dist = Math.hypot(pb.x - pa.x, pb.y - pa.y) || 1
+    const midX = (pa.x + pb.x) / 2
+    const midY = (pa.y + pb.y) / 2
+    const nextZoom = Math.min(6, Math.max(0.25, start.zoom * (dist / start.dist)))
+    const zoomed = zoomAt(start.midX, start.midY, start.zoom, nextZoom, start.offset)
+    const next = clampOffset(
+      {
+        x: zoomed.x + (midX - start.midX),
+        y: zoomed.y + (midY - start.midY),
+      },
+      nextZoom,
+    )
+    setZoom(nextZoom)
+    setOffset(next)
+  }
+
   const onPointerDown = (e: React.PointerEvent) => {
     ;(e.target as HTMLElement).setPointerCapture(e.pointerId)
+    pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
+    if (pointers.current.size >= 2) {
+      beginPinch()
+      return
+    }
+    if (pinch.current) return
     if (tool === 'pan') {
       panning.current = true
       panStart.current = { x: e.clientX, y: e.clientY, ox: offset.x, oy: offset.y }
@@ -475,7 +610,6 @@ export default function WrapCanvas({ vehicle, doc }: Props) {
 
         const grip = rotateGripOf(b, viewScale)
         if (Math.hypot(local.x - grip.x, local.y - grip.y) <= grab) {
-          doc.snapshot()
           rotateStart.current = {
             layerId: selected.id,
             centre,
@@ -491,7 +625,6 @@ export default function WrapCanvas({ vehicle, doc }: Props) {
             Math.abs(local.x - c.x) <= grab && Math.abs(local.y - c.y) <= grab,
         )
         if (index >= 0) {
-          doc.snapshot()
           const anchor = corners[3 - index]
           resizeStart.current = {
             layerId: selected.id,
@@ -516,7 +649,6 @@ export default function WrapCanvas({ vehicle, doc }: Props) {
         return
       }
       if (hit.id !== doc.selectedId) doc.select(hit.id)
-      doc.snapshot()
       dragStart.current = {
         x: p.x,
         y: p.y,
@@ -528,11 +660,7 @@ export default function WrapCanvas({ vehicle, doc }: Props) {
     }
 
     if (tool === 'brush' || tool === 'eraser') {
-      doc.snapshot()
-      drawing.current = true
-      lastPoint.current = p
-      drawSegment(p, { x: p.x + 0.01, y: p.y }, tool === 'eraser')
-      render()
+      pendingDraw.current = { p, erase: tool === 'eraser' }
     } else if (tool === 'fill') {
       const hit = hitTest(doc.layers, p, canvasSize)
       if (hit && hit.kind !== 'paint') {
@@ -541,9 +669,7 @@ export default function WrapCanvas({ vehicle, doc }: Props) {
         )
         return
       }
-      doc.snapshot()
-      floodFill(p.x, p.y)
-      render()
+      pendingFill.current = p
     } else if (tool === 'text') {
       const value = textValue.trim()
       if (!value) {
@@ -551,11 +677,19 @@ export default function WrapCanvas({ vehicle, doc }: Props) {
         return
       }
       setNotice('')
-      doc.addTextLayer(value, p.x, p.y, paintStyle.color, brushSize * 3)
+      pendingText.current = p
     }
   }
 
   const onPointerMove = (e: React.PointerEvent) => {
+    if (pointers.current.has(e.pointerId)) {
+      pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
+    }
+    if (pointers.current.size >= 2) {
+      if (!pinch.current) beginPinch()
+      updatePinch()
+      return
+    }
     if (panning.current) {
       const display = displayRef.current!
       const rect = display.getBoundingClientRect()
@@ -573,6 +707,10 @@ export default function WrapCanvas({ vehicle, doc }: Props) {
     }
 
     if (rotateStart.current) {
+      if (!gestureCommitted.current) {
+        doc.snapshot()
+        gestureCommitted.current = true
+      }
       const r = rotateStart.current
       const p = toCanvasCoords(e)
       const angle = Math.atan2(p.y - r.centre.y, p.x - r.centre.x)
@@ -583,6 +721,10 @@ export default function WrapCanvas({ vehicle, doc }: Props) {
     }
 
     if (resizeStart.current) {
+      if (!gestureCommitted.current) {
+        doc.snapshot()
+        gestureCommitted.current = true
+      }
       // Uniform scale about the opposite corner. The pointer offset is taken
       // back into the layer's frame so this behaves the same at any rotation.
       const r = resizeStart.current
@@ -620,6 +762,10 @@ export default function WrapCanvas({ vehicle, doc }: Props) {
     }
 
     if (dragStart.current) {
+      if (!gestureCommitted.current) {
+        doc.snapshot()
+        gestureCommitted.current = true
+      }
       const d = dragStart.current
       const p = toCanvasCoords(e)
       doc.updateLayer(d.layerId, {
@@ -629,6 +775,19 @@ export default function WrapCanvas({ vehicle, doc }: Props) {
       return
     }
 
+    if (pendingDraw.current && !drawing.current) {
+      doc.snapshot()
+      gestureCommitted.current = true
+      drawing.current = true
+      lastPoint.current = pendingDraw.current.p
+      drawSegment(
+        pendingDraw.current.p,
+        { x: pendingDraw.current.p.x + 0.01, y: pendingDraw.current.p.y },
+        pendingDraw.current.erase,
+      )
+      pendingDraw.current = null
+    }
+
     if (!drawing.current || !lastPoint.current) return
     const p = toCanvasCoords(e)
     drawSegment(lastPoint.current, p, tool === 'eraser')
@@ -636,13 +795,42 @@ export default function WrapCanvas({ vehicle, doc }: Props) {
     render()
   }
 
-  const onPointerUp = () => {
-    drawing.current = false
-    lastPoint.current = null
-    panning.current = false
-    dragStart.current = null
-    resizeStart.current = null
-    rotateStart.current = null
+  const finishTapActions = () => {
+    if (pendingDraw.current) {
+      const pending = pendingDraw.current
+      pendingDraw.current = null
+      doc.snapshot()
+      drawSegment(
+        pending.p,
+        { x: pending.p.x + 0.01, y: pending.p.y },
+        pending.erase,
+      )
+      render()
+    }
+    if (pendingFill.current) {
+      const p = pendingFill.current
+      pendingFill.current = null
+      doc.snapshot()
+      floodFill(p.x, p.y)
+      render()
+    }
+    if (pendingText.current) {
+      const p = pendingText.current
+      pendingText.current = null
+      const value = textValue.trim()
+      if (value) {
+        doc.addTextLayer(value, p.x, p.y, paintStyle.color, brushSize * 3)
+      }
+    }
+  }
+
+  const onPointerUp = (e: React.PointerEvent) => {
+    pointers.current.delete(e.pointerId)
+    if (pointers.current.size < 2) pinch.current = null
+    if (pointers.current.size === 0) {
+      finishTapActions()
+      endGesture()
+    }
   }
 
   const addImage = (file: File) => {
@@ -712,13 +900,12 @@ export default function WrapCanvas({ vehicle, doc }: Props) {
       }
       const toolKey = next[key]
       if (!toolKey) return
-      if (toolKey === 'pan' && zoom <= 1) return
       e.preventDefault()
       setTool(toolKey)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [doc, zoom])
+  }, [doc])
 
   // Size as a share of the wrap, which reads the same for images and text.
   const sizePct = selectedBounds ? (selectedBounds.w / canvasSize) * 100 : 100
@@ -744,169 +931,71 @@ export default function WrapCanvas({ vehicle, doc }: Props) {
     ['fill', 'Fill', 'Flood fill what you see, onto the Paint layer', 'fill'],
     ['text', 'Text', 'Place text from the toolbar field as a new layer', 'text'],
     ['move', 'Move', 'Select, drag and resize a layer', 'move'],
-    ['pan', 'Pan', 'Drag the zoomed view (needs zoom above 100%)', 'pan'],
   ]
+
+  const showPaintOpts = tool === 'brush' || tool === 'eraser' || tool === 'fill'
 
   return (
     <div className="editor">
-      <div className="toolbar">
-        <div className="tool-group">
-          {tools.map(([t, label, title, icon]) => (
-            <button
-              key={t}
-              className={'tool' + (tool === t ? ' active' : '')}
-              title={title}
-              disabled={t === 'pan' && zoom <= 1}
-              onClick={() => setTool(t)}
-            >
-              <Icon name={icon} />
-              {label}
-            </button>
-          ))}
-        </div>
-        <div className="tool-group">
-          <button
-            className={'tool' + (iconsOpen ? ' active' : '')}
-            title="Toggle the stickers drawer"
-            aria-expanded={iconsOpen}
-            aria-controls="icon-drawer"
-            onClick={() => setIconsOpen((o) => !o)}
-          >
-            <Icon name="smiley" />
-            Icons
+      {notice && (
+        <div className="notice">
+          {notice}
+          <button className="link" onClick={() => setNotice('')}>
+            dismiss
           </button>
         </div>
-        {tool === 'text' && (
-          <div className="tool-group">
-            <input
-              className="text-input"
-              type="text"
-              value={textValue}
-              onChange={(e) => setTextValue(e.target.value)}
-              placeholder="Type text, then click the canvas"
-              aria-label="Text to place"
-            />
-          </div>
-        )}
-        {tool === 'move' && isResizable(selected) && (
-          <div className="tool-group">
-            <label className="slider-label">
-              Scale
-              <input
-                type="range"
-                min={5}
-                max={400}
-                step={1}
-                value={Math.round(sizePct)}
-                onPointerDown={() => doc.snapshot()}
-                onChange={(e) => applySizePct(+e.target.value)}
-              />
-              <span className="slider-value">{Math.round(sizePct)}%</span>
-            </label>
-            <label className="slider-label">
-              Rotate
-              <input
-                type="range"
-                min={0}
-                max={359}
-                step={1}
-                value={rotationDeg}
-                onPointerDown={() => doc.snapshot()}
-                onChange={(e) =>
-                  selected &&
-                  doc.updateLayer(selected.id, {
-                    rotation: (+e.target.value * Math.PI) / 180,
-                  })
-                }
-              />
-              <span className="slider-value">{rotationDeg}&deg;</span>
-            </label>
-          </div>
-        )}
-        <div className="tool-group">
-          <input
-            type="color"
-            value={paintStyle.color}
-            onChange={(e) => setPaintStyle((s) => ({ ...s, color: e.target.value }))}
-            title="Color"
-          />
-          {paintStyle.kind === 'gradient' && (
-            <input
-              type="color"
-              value={paintStyle.color2}
-              onChange={(e) =>
-                setPaintStyle((s) => ({ ...s, color2: e.target.value }))
-              }
-              title="Gradient end color"
-            />
-          )}
-          {paintStyle.kind === 'pattern' && (
-            <select
-              className="style-select"
-              value={paintStyle.pattern}
-              onChange={(e) =>
-                setPaintStyle((s) => ({ ...s, pattern: e.target.value as PaintStyle['pattern'] }))
-              }
-              title="Pattern"
-            >
-              {PATTERN_OPTIONS.map((o) => (
-                <option key={o.kind} value={o.kind}>
-                  {o.label}
-                </option>
-              ))}
-            </select>
-          )}
-          {paintStyle.kind === 'gradient' && (
-            <label className="slider-label" title="Gradient angle">
-              Angle
-              <input
-                className="num-input"
-                type="number"
-                min={0}
-                max={359}
-                value={paintStyle.angle}
-                onChange={(e) =>
-                  setPaintStyle((s) => ({
-                    ...s,
-                    angle: Math.max(0, Math.min(359, +e.target.value || 0)),
-                  }))
-                }
-              />
-            </label>
-          )}
-          <button
-            className={
-              'tool style-btn' + (paintStyle.kind !== 'solid' ? ' active' : '')
+      )}
+      <div className="canvas-wrap">
+        <canvas
+          ref={displayRef}
+          width={DISPLAY_SIZE}
+          height={DISPLAY_SIZE}
+          className={'wrap-canvas tool-' + tool}
+          onPointerDown={onPointerDown}
+          onPointerMove={onPointerMove}
+          onPointerUp={onPointerUp}
+          onPointerCancel={(e) => {
+            pointers.current.delete(e.pointerId)
+            if (pointers.current.size < 2) pinch.current = null
+            if (pointers.current.size === 0) {
+              if (gestureCommitted.current) doc.undo()
+              endGesture()
             }
-            onClick={cyclePaintStyle}
-            title={'Paint style: ' + STYLE_LABEL[paintStyle.kind] + ' (click to change)'}
-          >
-            <img className="style-swatch" src={swatchUrl} alt="" />
-            {STYLE_LABEL[paintStyle.kind]}
-          </button>
-          <label className="slider-label">
-            Size
-            <input
-              type="range"
-              min={2}
-              max={60}
-              value={brushSize}
-              onChange={(e) => setBrushSize(+e.target.value)}
-            />
-            <span className="slider-value">{brushSize}</span>
-          </label>
+          }}
+        />
+        {templateStatus === 'loading' && (
+          <div className="canvas-loading">Loading template...</div>
+        )}
+        {templateStatus === 'error' && (
+          <div className="canvas-loading canvas-error">
+            Template could not be loaded from raw.githubusercontent.com. You can
+            still design and export a wrap, but the overlay and Import template
+            are unavailable.
+          </div>
+        )}
+        <div
+          id="icon-drawer"
+          className="icon-drawer-anchor"
+          aria-hidden={!iconsOpen}
+        >
+          <IconPicker
+            doc={doc}
+            open={iconsOpen}
+            onClose={() => setIconsOpen(false)}
+          />
         </div>
-        <div className="tool-group">
-          <button className="tool" onClick={doc.undo} disabled={!doc.canUndo}>
-            <Icon name="undo" />
-            Undo
-          </button>
-          <button className="tool" onClick={doc.redo} disabled={!doc.canRedo}>
-            <Icon name="redo" />
-            Redo
-          </button>
-        </div>
-        <div className="tool-group">
+      </div>
+      {viewOpen && (
+        <button
+          type="button"
+          className="view-menu-backdrop"
+          aria-label="Close view options"
+          onClick={onCloseView}
+        />
+      )}
+      {viewOpen && (
+        <div className="view-menu" role="dialog" aria-label="View options">
+          <h3>View</h3>
           <label
             className="check"
             title="Shade the parts of the square that the wrap does not cover"
@@ -939,41 +1028,28 @@ export default function WrapCanvas({ vehicle, doc }: Props) {
             <Icon name="mirror" />
             Mirror
           </label>
-        </div>
-        <div className="tool-group">
           <button
-            className="tool icon-only"
-            title="Zoom in"
-            onClick={() => setZoom((z) => Math.min(6, z * 1.25))}
-          >
-            <Icon name="zoomIn" />
-          </button>
-          <button
-            className="tool icon-only"
-            title="Zoom out"
-            onClick={() => setZoom((z) => Math.max(0.25, z / 1.25))}
-          >
-            <Icon name="zoomOut" />
-          </button>
-          <button
-            className="tool"
-            title="Reset zoom"
+            type="button"
+            className={'tool' + (tool === 'pan' ? ' active' : '')}
+            title="Drag the view"
             onClick={() => {
-              setZoom(1)
-              setOffset({ x: 0, y: 0 })
+              setTool('pan')
+              onCloseView()
             }}
           >
-            {Math.round(zoom * 100)}%
+            <Icon name="pan" />
+            Pan
           </button>
-        </div>
-        <div className="tool-group">
           <button
-            className="tool"
-            onClick={importTemplate}
-            disabled={templateStatus !== 'ready'}
+            type="button"
+            className={'tool' + (iconsOpen ? ' active' : '')}
+            title="Toggle the stickers drawer"
+            aria-expanded={iconsOpen}
+            aria-controls="icon-drawer"
+            onClick={() => setIconsOpen((o) => !o)}
           >
-            <Icon name="template" />
-            Import template
+            <Icon name="smiley" />
+            Stickers / icons
           </button>
           <label className="tool file-tool">
             <Icon name="image" />
@@ -986,10 +1062,109 @@ export default function WrapCanvas({ vehicle, doc }: Props) {
                 const f = e.target.files?.[0]
                 if (f) addImage(f)
                 e.target.value = ''
+                onCloseView()
               }}
             />
           </label>
           <button
+            type="button"
+            className="tool"
+            onClick={() => {
+              importTemplate()
+              onCloseView()
+            }}
+            disabled={templateStatus !== 'ready'}
+          >
+            <Icon name="template" />
+            Import template
+          </button>
+          <a
+            className="template-link"
+            href={templateUrl(vehicle)}
+            download
+            target="_blank"
+            rel="noreferrer"
+          >
+            <Icon name="download" />
+            Download original template
+          </a>
+          <div className="zoom-row">
+            <button
+              type="button"
+              className="tool icon-only"
+              title="Zoom in"
+              onClick={() => setZoom((z) => Math.min(6, z * 1.25))}
+            >
+              <Icon name="zoomIn" />
+            </button>
+            <button
+              type="button"
+              className="tool icon-only"
+              title="Zoom out"
+              onClick={() => setZoom((z) => Math.max(0.25, z / 1.25))}
+            >
+              <Icon name="zoomOut" />
+            </button>
+            <button
+              type="button"
+              className="tool"
+              title="Reset zoom"
+              onClick={() => {
+                setZoom(1)
+                setOffset({ x: 0, y: 0 })
+              }}
+            >
+              {Math.round(zoom * 100)}%
+            </button>
+          </div>
+          <div className="row">
+            <input
+              className="text-input design-name"
+              type="text"
+              value={designName}
+              onChange={(e) => onDesignNameChange(e.target.value)}
+              maxLength={30}
+              placeholder="Design name"
+              aria-label="Design name"
+            />
+            <button
+              type="button"
+              className="tool"
+              title="Save under the chosen name"
+              onClick={onSaveAs}
+              disabled={!designName.trim()}
+            >
+              <Icon name="save" />
+              Save
+            </button>
+          </div>
+          {savedAt && (
+            <span className="autosaved" title="Last autosave">
+              Autosaved {formatSavedAt(savedAt)}
+            </span>
+          )}
+          {confirmNew ? (
+            <button
+              type="button"
+              className="tool danger"
+              title="Start a blank design"
+              onClick={onConfirmNew}
+            >
+              Confirm new design?
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="tool"
+              title="Clear the canvas and start fresh"
+              onClick={onRequestNew}
+            >
+              <Icon name="new" />
+              New
+            </button>
+          )}
+          <button
+            type="button"
             className="tool danger"
             onClick={() => {
               if (!confirmClear) {
@@ -998,52 +1173,176 @@ export default function WrapCanvas({ vehicle, doc }: Props) {
               }
               setConfirmClear(false)
               doc.clearAll()
+              onCloseView()
             }}
           >
             <Icon name="trash" />
             {confirmClear ? 'Confirm clear?' : 'Clear'}
           </button>
         </div>
-      </div>
-      {notice && (
-        <div className="notice">
-          {notice}
-          <button className="link" onClick={() => setNotice('')}>
-            dismiss
-          </button>
-        </div>
       )}
-      <div className="canvas-wrap">
-        <canvas
-          ref={displayRef}
-          width={DISPLAY_SIZE}
-          height={DISPLAY_SIZE}
-          className={'wrap-canvas tool-' + tool}
-          onPointerDown={onPointerDown}
-          onPointerMove={onPointerMove}
-          onPointerUp={onPointerUp}
-          onPointerCancel={onPointerUp}
-        />
-        {templateStatus === 'loading' && (
-          <div className="canvas-loading">Loading template...</div>
-        )}
-        {templateStatus === 'error' && (
-          <div className="canvas-loading canvas-error">
-            Template could not be loaded from raw.githubusercontent.com. You can
-            still design and export a wrap, but the overlay and Import template
-            are unavailable.
-          </div>
-        )}
-        <div
-          id="icon-drawer"
-          className="icon-drawer-anchor"
-          aria-hidden={!iconsOpen}
-        >
-          <IconPicker
-            doc={doc}
-            open={iconsOpen}
-            onClose={() => setIconsOpen(false)}
-          />
+      <div className="editor-dock">
+        <div className="editor-opts">
+          {showPaintOpts && (
+            <>
+              <input
+                type="color"
+                value={paintStyle.color}
+                onChange={(e) =>
+                  setPaintStyle((s) => ({ ...s, color: e.target.value }))
+                }
+                title="Color"
+                aria-label="Color"
+              />
+              {paintStyle.kind === 'gradient' && (
+                <input
+                  type="color"
+                  value={paintStyle.color2}
+                  onChange={(e) =>
+                    setPaintStyle((s) => ({ ...s, color2: e.target.value }))
+                  }
+                  title="Gradient end color"
+                />
+              )}
+              {paintStyle.kind === 'pattern' && (
+                <select
+                  className="style-select"
+                  value={paintStyle.pattern}
+                  onChange={(e) =>
+                    setPaintStyle((s) => ({
+                      ...s,
+                      pattern: e.target.value as PaintStyle['pattern'],
+                    }))
+                  }
+                  title="Pattern"
+                >
+                  {PATTERN_OPTIONS.map((o) => (
+                    <option key={o.kind} value={o.kind}>
+                      {o.label}
+                    </option>
+                  ))}
+                </select>
+              )}
+              {paintStyle.kind === 'gradient' && (
+                <label className="slider-label" title="Gradient angle">
+                  Angle
+                  <input
+                    className="num-input"
+                    type="number"
+                    min={0}
+                    max={359}
+                    value={paintStyle.angle}
+                    onChange={(e) =>
+                      setPaintStyle((s) => ({
+                        ...s,
+                        angle: Math.max(0, Math.min(359, +e.target.value || 0)),
+                      }))
+                    }
+                  />
+                </label>
+              )}
+              <button
+                className={
+                  'tool style-btn' +
+                  (paintStyle.kind !== 'solid' ? ' active' : '')
+                }
+                onClick={cyclePaintStyle}
+                title={
+                  'Paint style: ' +
+                  STYLE_LABEL[paintStyle.kind] +
+                  ' (click to change)'
+                }
+              >
+                <img className="style-swatch" src={swatchUrl} alt="" />
+                {STYLE_LABEL[paintStyle.kind]}
+              </button>
+              {tool !== 'fill' && (
+                <label className="slider-label">
+                  Size
+                  <input
+                    type="range"
+                    min={2}
+                    max={60}
+                    value={brushSize}
+                    onChange={(e) => setBrushSize(+e.target.value)}
+                  />
+                  <span className="slider-value">{brushSize}</span>
+                </label>
+              )}
+            </>
+          )}
+          {tool === 'text' && (
+            <input
+              className="text-input"
+              type="text"
+              value={textValue}
+              onChange={(e) => setTextValue(e.target.value)}
+              placeholder="Type text, then click the canvas"
+              aria-label="Text to place"
+            />
+          )}
+          {tool === 'move' && isResizable(selected) && (
+            <>
+              <label className="slider-label">
+                Scale
+                <input
+                  type="range"
+                  min={5}
+                  max={400}
+                  step={1}
+                  value={Math.round(sizePct)}
+                  onPointerDown={() => doc.snapshot()}
+                  onChange={(e) => applySizePct(+e.target.value)}
+                />
+                <span className="slider-value">{Math.round(sizePct)}%</span>
+              </label>
+              <label className="slider-label">
+                Rotate
+                <input
+                  type="range"
+                  min={0}
+                  max={359}
+                  step={1}
+                  value={rotationDeg}
+                  onPointerDown={() => doc.snapshot()}
+                  onChange={(e) =>
+                    selected &&
+                    doc.updateLayer(selected.id, {
+                      rotation: (+e.target.value * Math.PI) / 180,
+                    })
+                  }
+                />
+                <span className="slider-value">{rotationDeg}&deg;</span>
+              </label>
+            </>
+          )}
+          {tool === 'pan' && (
+            <span className="hint">Drag to pan the view</span>
+          )}
+          {tool === 'move' && !isResizable(selected) && (
+            <span className="hint">Select a layer to move, scale or rotate</span>
+          )}
+        </div>
+        <div className="editor-tools">
+          {tools.map(([t, label, title, icon]) => (
+            <button
+              key={t}
+              className={'tool' + (tool === t ? ' active' : '')}
+              title={title}
+              onClick={() => setTool(t)}
+            >
+              <Icon name={icon} />
+              {label}
+            </button>
+          ))}
+          <button
+            className="tool"
+            title="Open layers"
+            onClick={onOpenLayers}
+          >
+            <Icon name="menu" />
+            Layers
+          </button>
         </div>
       </div>
     </div>
