@@ -1,0 +1,436 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Wrap Studio UI draft</title>
+  <style>
+    :root {
+      --bg: #101114;
+      --chrome: #18191d;
+      --raised: #22242a;
+      --line: #32353d;
+      --text: #f4f5f7;
+      --muted: #9b9ea8;
+      --accent: #e82127;
+      --ok: #3dcc7a;
+      --tap: 44px;
+      font-family: "Avenir Next", "Segoe UI", system-ui, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; background: #0b0c0e; color: var(--text); }
+    body { min-height: 100vh; }
+    .studio-page { max-width: 1280px; margin: 0 auto; padding: 28px 20px 48px; }
+    .page-head { display: flex; justify-content: space-between; gap: 16px; align-items: end; margin-bottom: 18px; }
+    .page-head h1 { margin: 0; font-size: 28px; letter-spacing: -0.03em; }
+    .page-head p { margin: 6px 0 0; color: var(--muted); max-width: 62ch; line-height: 1.45; }
+    .switch { display: flex; gap: 8px; flex-wrap: wrap; }
+    .switch button, .ghost {
+      height: 40px; padding: 0 14px; border-radius: 999px;
+      border: 1px solid var(--line); background: var(--chrome); color: var(--text); cursor: pointer;
+    }
+    .switch button.on { background: var(--text); color: #111; border-color: var(--text); }
+    .stage { display: flex; justify-content: center; }
+    .device {
+      background: #07080a; border: 1px solid #2a2c33; border-radius: 28px;
+      overflow: hidden; position: relative;
+    }
+    .device.phone { width: 390px; height: 844px; }
+    .device.portrait { width: 820px; height: 1100px; }
+    .device.landscape { width: 1180px; height: 820px; }
+    .app { height: 100%; display: flex; flex-direction: column; background: var(--bg); }
+    .top {
+      height: 56px; display: flex; align-items: center; gap: 8px;
+      padding: 0 10px; background: var(--chrome); border-bottom: 1px solid var(--line);
+    }
+    .icon-btn {
+      width: var(--tap); height: var(--tap); border: 0; border-radius: 12px;
+      background: transparent; color: var(--text); display: grid; place-items: center; cursor: pointer;
+    }
+    .icon-btn:hover, .tool:hover { background: var(--raised); }
+    .title { flex: 1; min-width: 0; }
+    .title strong { display: block; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .title span { color: var(--muted); font-size: 12px; }
+    .export-btn {
+      height: 40px; padding: 0 14px; border: 0; border-radius: 12px;
+      background: var(--accent); color: white; font-weight: 650; cursor: pointer;
+    }
+    .home { overflow: auto; padding: 18px 16px 28px; }
+    .home h2 { margin: 0 0 6px; font-size: 26px; letter-spacing: -0.03em; }
+    .home p { margin: 0 0 16px; color: var(--muted); }
+    .continue {
+      display: flex; gap: 12px; align-items: center; width: 100%;
+      padding: 10px; margin-bottom: 18px; border: 1px solid var(--line);
+      border-radius: 16px; background: var(--chrome); color: var(--text); text-align: left; cursor: pointer;
+    }
+    .continue img { width: 72px; height: 72px; object-fit: cover; border-radius: 12px; background: #000; }
+    .grid { display: grid; gap: 10px; }
+    .phone .grid, .portrait .grid { grid-template-columns: 1fr 1fr; }
+    .landscape .grid { grid-template-columns: repeat(4, 1fr); }
+    .phone .grid { grid-template-columns: 1fr 1fr; }
+    .card {
+      border: 1px solid var(--line); background: var(--chrome); border-radius: 16px;
+      padding: 10px; color: var(--text); cursor: pointer; text-align: left;
+    }
+    .card img { width: 100%; height: 64px; object-fit: contain; display: block; }
+    .phone .card { padding: 8px; }
+    .phone .home { padding-bottom: 16px; }
+    .card b { display: block; margin-top: 6px; font-size: 14px; }
+    .card span { color: var(--muted); font-size: 12px; }
+    .editor { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+    .landscape .editor { flex-direction: row; }
+    .canvas-col { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+    .canvas-area {
+      flex: 1; min-height: 0; position: relative; display: flex; align-items: center; justify-content: center;
+      padding: 10px; background: #0c0d10; overflow: hidden; container-type: size;
+    }
+    .stage-canvas {
+      position: relative; width: min(100cqw, 100cqh); aspect-ratio: 1; max-width: 100%; max-height: 100%;
+    }
+    .canvas-area img {
+      width: 100%; height: 100%; object-fit: contain; display: block; background: #1a1b1f;
+    }
+    .mark {
+      position: absolute; left: 50%; top: 42%; width: 18px; height: 18px; margin: -9px 0 0 -9px;
+      border-radius: 50%; background: #e82127; pointer-events: none;
+    }
+    .canvas-text {
+      position: absolute; left: 50%; top: 58%; transform: translate(-50%, -50%);
+      color: white; font-size: 22px; font-weight: 650; text-shadow: 0 1px 2px #000; pointer-events: none;
+    }
+    .dock { background: var(--chrome); border-top: 1px solid var(--line); padding: 8px 8px 10px; }
+    .tools { display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; }
+    .tool {
+      height: 52px; border: 0; border-radius: 14px; background: transparent; color: var(--muted);
+      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+      font-size: 11px; cursor: pointer;
+    }
+    .tool.on { color: var(--text); background: rgba(232, 33, 39, 0.16); }
+    .tool svg, .icon-btn svg { width: 22px; height: 22px; }
+    .opts { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 4px 6px 8px; }
+    .swatch { width: 32px; height: 32px; border-radius: 50%; border: 2px solid white; background: #e82127; }
+    .opts label { color: var(--muted); font-size: 13px; display: flex; align-items: center; gap: 8px; flex: 1; }
+    .opts input[type="range"] { flex: 1; }
+    .sheet-back {
+      position: absolute; inset: 0; background: rgba(0,0,0,.45); display: none;
+    }
+    .sheet-back.open { display: block; }
+    .sheet {
+      position: absolute; left: 0; right: 0; bottom: 0; max-height: 72%;
+      background: var(--chrome); border-radius: 20px 20px 0 0; padding: 10px 16px 18px;
+      transform: translateY(110%); transition: transform .2s ease; overflow: auto;
+    }
+    .sheet.open { transform: translateY(0); }
+    .landscape .sheet {
+      top: 56px; left: auto; width: 340px; max-height: none; border-radius: 0;
+      border-left: 1px solid var(--line); transform: translateX(110%);
+    }
+    .landscape .sheet.open { transform: translateX(0); }
+    .handle { width: 42px; height: 4px; border-radius: 99px; background: #4a4d57; margin: 4px auto 12px; }
+    .landscape .handle { display: none; }
+    .sheet h3 { margin: 0 0 12px; font-size: 18px; }
+    .landscape .sheet-head h3 { margin-bottom: 0; }
+    .landscape .sheet-head { margin-bottom: 12px; }
+    .layer {
+      display: flex; align-items: center; gap: 10px; min-height: 56px;
+      padding: 6px 4px; border-bottom: 1px solid var(--line);
+    }
+    .layer.on { background: rgba(232,33,39,.08); }
+    .thumb { width: 40px; height: 40px; border-radius: 8px; background: #2c2f36; }
+    .layer div { flex: 1; min-width: 0; }
+    .layer b { display: block; }
+    .layer small { display: block; color: var(--muted); }
+    .layer.off { opacity: 0.45; }
+    .landscape.inspecting .canvas-col { margin-right: 340px; }
+    .landscape .sheet-back { display: none; }
+    .sheet-close { display: none; }
+    .landscape .sheet-close { display: grid; }
+    .sheet-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .sheet-head h3 { margin-bottom: 12px; }
+    .palette { display: none; gap: 8px; padding: 0 6px 8px; }
+    .palette.open { display: flex; }
+    .palette button { width: 28px; height: 28px; border-radius: 50%; border: 2px solid transparent; cursor: pointer; }
+    .palette button.on { border-color: white; }
+    .sheet .row { display: flex; gap: 8px; margin-top: 12px; }
+    .sheet button.wide {
+      flex: 1; height: 44px; border-radius: 12px; border: 1px solid var(--line);
+      background: var(--raised); color: var(--text); cursor: pointer;
+    }
+    .checks { margin: 12px 0 0; padding: 0; list-style: none; color: var(--muted); font-size: 13px; line-height: 1.7; }
+    .checks b { color: var(--ok); }
+    .note { margin-top: 14px; color: var(--muted); font-size: 13px; line-height: 1.45; }
+    .hidden { display: none; }
+    .home { scrollbar-width: thin; scrollbar-color: #3a3d46 transparent; }
+    @media (max-width: 700px) {
+      .studio-page { padding: 0; max-width: none; }
+      .page-head { padding: 12px 12px 8px; margin: 0; }
+      .page-head h1 { font-size: 20px; }
+      .page-head p { display: none; }
+      .stage { min-height: calc(100vh - 64px); }
+      .device, .device.phone, .device.portrait, .device.landscape {
+        width: 100vw; height: calc(100vh - 64px); border: 0; border-radius: 0;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="studio-page">
+    <div class="page-head">
+      <div>
+        <h1>Wrap Studio UI draft</h1>
+        <p>A canvas-first layout for phones and tablets. Tap a vehicle, switch tools, and open Layers or Export. This draft does not change the live editor.</p>
+      </div>
+      <div class="switch" id="devices">
+        <button data-device="phone" class="on">Phone</button>
+        <button data-device="portrait">Tablet portrait</button>
+        <button data-device="landscape">Tablet landscape</button>
+      </div>
+    </div>
+    <div class="stage">
+      <div class="device phone" id="device">
+        <div class="app">
+          <header class="top" id="homeTop">
+            <div class="title"><strong>Wrap Studio</strong><span>Choose a vehicle</span></div>
+          </header>
+          <header class="top hidden" id="editTop">
+            <button class="icon-btn" id="back" aria-label="Back to gallery">←</button>
+            <div class="title"><strong id="designName">Untitled wrap</strong><span id="vehicleName">Model 3</span></div>
+            <button class="icon-btn" id="undo" aria-label="Undo">↶</button>
+            <button class="icon-btn" id="redo" aria-label="Redo">↷</button>
+            <button class="export-btn" id="openExport">Export</button>
+          </header>
+
+          <section class="home" id="home">
+            <h2>Your wraps</h2>
+            <p>Continue a design, or start from a vehicle.</p>
+            <button class="continue" id="continue">
+              <img src="https://raw.githubusercontent.com/teslamotors/custom-wraps/master/model3/template.png" alt="" />
+              <div><b>Desk Save</b><div style="color:var(--muted);font-size:13px">Model 3 · edited today</div></div>
+            </button>
+            <div class="grid" id="vehicles"></div>
+          </section>
+
+          <section class="editor hidden" id="editor">
+            <div class="canvas-col">
+              <div class="canvas-area">
+                <div class="stage-canvas" id="stage">
+                  <img id="template" src="https://raw.githubusercontent.com/teslamotors/custom-wraps/master/model3/template.png" alt="Wrap canvas" />
+                  <span class="mark hidden" id="mark"></span>
+                  <span class="canvas-text hidden" id="canvasText">Road trip</span>
+                </div>
+              </div>
+              <div class="dock">
+                <div class="opts" id="opts"></div>
+                <div class="palette" id="palette"></div>
+                <div class="tools" id="tools"></div>
+              </div>
+            </div>
+          </section>
+        </div>
+        <div class="sheet-back" id="backdrop"></div>
+        <aside class="sheet" id="layersSheet">
+          <div class="handle"></div>
+          <div class="sheet-head"><h3>Layers</h3><button class="icon-btn sheet-close" data-close aria-label="Close layers">×</button></div>
+          <div class="layer on"><div class="thumb"></div><div><b>Paint</b><small>Brush layer</small></div><button class="icon-btn hide-layer" aria-label="Hide layer">◉</button></div>
+          <div class="layer"><div class="thumb" style="background:#c9a227"></div><div><b>Photo</b><small>Imported image</small></div><button class="icon-btn hide-layer" aria-label="Hide layer">◉</button></div>
+          <div class="row"><button class="wide" id="addLayer">Add paint layer</button></div>
+        </aside>
+        <aside class="sheet" id="exportSheet">
+          <div class="handle"></div>
+          <div class="sheet-head"><h3>Export</h3><button class="icon-btn sheet-close" data-close aria-label="Close export">×</button></div>
+          <p class="note">my-wrap.png · 1024 × 1024 · 44 KB</p>
+          <ul class="checks">
+            <li><b>●</b> PNG</li>
+            <li><b>●</b> Square, 512 to 1024 px</li>
+            <li><b>●</b> Under 1 MB</li>
+            <li><b>●</b> Filename is valid</li>
+          </ul>
+          <div class="row">
+            <button class="wide" id="previewBtn">3D preview</button>
+            <button class="wide" id="downloadBtn" style="background:var(--accent);border-color:var(--accent)">Download PNG</button>
+          </div>
+          <p class="note">In the Tesla app: Creations, Wrap, Upload. On a USB drive, put the PNG in a folder named Wraps.</p>
+        </aside>
+      </div>
+    </div>
+  </div>
+  <script>
+    const vehicles = [
+      ["cybertruck", "Cybertruck", ""],
+      ["model3", "Model 3", ""],
+      ["model3-2024-base", "Model 3", "2024+ Standard"],
+      ["model3-2024-performance", "Model 3", "2024+ Performance"],
+      ["modely", "Model Y", ""],
+      ["modely-2025-premium", "Model Y", "2025+ Premium"],
+      ["models-2021", "Model S", "2021+"],
+      ["modelx-2021", "Model X", "2021+"],
+    ];
+    const tools = [
+      ["brush", "Brush"],
+      ["eraser", "Eraser"],
+      ["fill", "Fill"],
+      ["text", "Text"],
+      ["move", "Move"],
+      ["layers", "Layers"],
+    ];
+    const device = document.getElementById("device");
+    const home = document.getElementById("home");
+    const editor = document.getElementById("editor");
+    const homeTop = document.getElementById("homeTop");
+    const editTop = document.getElementById("editTop");
+    const grid = document.getElementById("vehicles");
+    const toolsEl = document.getElementById("tools");
+    const opts = document.getElementById("opts");
+    let tool = "brush";
+    let color = "#e82127";
+    let markOn = false;
+    const colors = ["#e82127", "#f4f5f7", "#111111", "#3d7cff", "#3dcc7a", "#c9a227"];
+    const mark = document.getElementById("mark");
+    const canvasText = document.getElementById("canvasText");
+    const palette = document.getElementById("palette");
+
+    vehicles.forEach(([folder, name, variant]) => {
+      const b = document.createElement("button");
+      b.className = "card";
+      b.innerHTML = `<img alt="" src="https://raw.githubusercontent.com/teslamotors/custom-wraps/master/${folder}/vehicle_image.png"><b>${name}</b><span>${variant || "Official template"}</span>`;
+      b.onclick = () => openEditor(folder, name + (variant ? " · " + variant : ""), "Untitled wrap");
+      grid.appendChild(b);
+    });
+
+    function renderTools() {
+      toolsEl.innerHTML = "";
+      tools.forEach(([id, label]) => {
+        const b = document.createElement("button");
+        b.className = "tool" + (tool === id ? " on" : "");
+        b.textContent = label;
+        b.onclick = () => {
+          if (id === "layers") { openSheet("layers"); return; }
+          tool = id;
+          renderTools();
+          renderOpts();
+        };
+        toolsEl.appendChild(b);
+      });
+    }
+    function renderPalette() {
+      palette.innerHTML = "";
+      colors.forEach((c) => {
+        const b = document.createElement("button");
+        b.style.background = c;
+        b.className = c === color ? "on" : "";
+        b.setAttribute("aria-label", "Color " + c);
+        b.onclick = () => { color = c; mark.style.background = c; renderOpts(); renderPalette(); };
+        palette.appendChild(b);
+      });
+      if (tool !== "brush" && tool !== "fill") palette.classList.remove("open");
+    }
+    function renderOpts() {
+      if (tool === "brush" || tool === "eraser") {
+        opts.innerHTML = `<button class="swatch" id="swatch" aria-label="Choose color" style="background:${tool === "eraser" ? "#d8dbe2" : color}"></button><label>Size <input id="size" type="range" min="2" max="64" value="18"><span>18</span></label>`;
+        document.getElementById("size").oninput = (e) => { e.target.nextElementSibling.textContent = e.target.value; mark.style.width = mark.style.height = e.target.value + "px"; mark.style.margin = (-e.target.value / 2) + "px 0 0 " + (-e.target.value / 2) + "px"; };
+        document.getElementById("swatch").onclick = () => palette.classList.toggle("open");
+      } else if (tool === "fill") {
+        opts.innerHTML = `<button class="swatch" id="swatch" aria-label="Choose color" style="background:${color}"></button><label>Fill uses the current color</label>`;
+        document.getElementById("swatch").onclick = () => palette.classList.toggle("open");
+      } else if (tool === "text") {
+        palette.classList.remove("open");
+        opts.innerHTML = `<label>Text <input id="textInput" value="${canvasText.textContent}" style="flex:1;height:36px;border-radius:10px;border:1px solid #32353d;background:#22242a;color:white;padding:0 10px"></label>`;
+        canvasText.classList.remove("hidden");
+        document.getElementById("textInput").oninput = (e) => { canvasText.textContent = e.target.value; };
+      } else {
+        palette.classList.remove("open");
+        opts.innerHTML = `<label>Scale <input id="scale" type="range" min="20" max="200" value="100"><span>100%</span></label>`;
+        document.getElementById("scale").oninput = (e) => {
+          e.target.nextElementSibling.textContent = e.target.value + "%";
+          document.getElementById("template").style.transform = "scale(" + (e.target.value / 100) + ")";
+        };
+      }
+      if (tool !== "text") canvasText.classList.add("hidden");
+      renderPalette();
+    }
+    function showMark(on) {
+      markOn = on;
+      mark.classList.toggle("hidden", !on);
+      mark.style.background = color;
+    }
+    function openEditor(folder, label, design) {
+      document.getElementById("designName").textContent = design || "Untitled wrap";
+      document.getElementById("vehicleName").textContent = label;
+      document.getElementById("template").src = `https://raw.githubusercontent.com/teslamotors/custom-wraps/master/${folder}/template.png`;
+      document.getElementById("template").style.transform = "";
+      mark.style.left = "50%";
+      mark.style.top = "42%";
+      showMark(design === "Desk Save");
+      canvasText.classList.add("hidden");
+      tool = "brush";
+      renderTools();
+      renderOpts();
+      home.classList.add("hidden");
+      homeTop.classList.add("hidden");
+      editor.classList.remove("hidden");
+      editTop.classList.remove("hidden");
+    }
+    function closeSheets() {
+      document.querySelectorAll(".sheet").forEach((s) => s.classList.remove("open"));
+      document.getElementById("backdrop").classList.remove("open");
+      device.classList.remove("inspecting");
+    }
+    function openSheet(which) {
+      closeSheets();
+      document.getElementById(which + "Sheet").classList.add("open");
+      document.getElementById("backdrop").classList.add("open");
+      if (device.classList.contains("landscape")) device.classList.add("inspecting");
+    }
+    document.getElementById("continue").onclick = () => openEditor("model3", "Model 3", "Desk Save");
+    document.getElementById("undo").onclick = () => showMark(false);
+    document.getElementById("redo").onclick = () => showMark(true);
+    document.getElementById("stage").onclick = (e) => {
+      if (tool !== "brush" && tool !== "fill") return;
+      const box = e.currentTarget.getBoundingClientRect();
+      const size = parseInt(mark.style.width, 10) || 18;
+      mark.style.left = ((e.clientX - box.left) / box.width) * 100 + "%";
+      mark.style.top = ((e.clientY - box.top) / box.height) * 100 + "%";
+      mark.style.margin = (-size / 2) + "px 0 0 " + (-size / 2) + "px";
+      showMark(true);
+    };
+    document.querySelectorAll(".hide-layer").forEach((btn) => {
+      btn.onclick = () => {
+        const row = btn.closest(".layer");
+        row.classList.toggle("off");
+        btn.textContent = row.classList.contains("off") ? "○" : "◉";
+      };
+    });
+    document.querySelectorAll("[data-close]").forEach((btn) => { btn.onclick = closeSheets; });
+    document.getElementById("addLayer").onclick = () => {
+      const row = document.createElement("div");
+      row.className = "layer";
+      row.innerHTML = `<div class="thumb"></div><div><b>Paint 2</b><small>Brush layer</small></div><button class="icon-btn hide-layer" aria-label="Hide layer">◉</button>`;
+      row.querySelector(".hide-layer").onclick = () => {
+        row.classList.toggle("off");
+        row.querySelector(".hide-layer").textContent = row.classList.contains("off") ? "○" : "◉";
+      };
+      document.getElementById("addLayer").parentElement.before(row);
+    };
+    document.getElementById("previewBtn").onclick = () => { document.getElementById("previewBtn").textContent = "Preview is in the draft"; };
+    document.getElementById("downloadBtn").onclick = () => { document.getElementById("downloadBtn").textContent = "Ready to download"; };
+    document.getElementById("back").onclick = () => {
+      closeSheets();
+      editor.classList.add("hidden");
+      editTop.classList.add("hidden");
+      home.classList.remove("hidden");
+      homeTop.classList.remove("hidden");
+    };
+    document.getElementById("openExport").onclick = () => openSheet("export");
+    document.getElementById("backdrop").onclick = closeSheets;
+    document.getElementById("devices").onclick = (e) => {
+      const btn = e.target.closest("button");
+      if (!btn) return;
+      document.querySelectorAll("#devices button").forEach((b) => b.classList.toggle("on", b === btn));
+      const sheetOpen = Boolean(document.querySelector(".sheet.open"));
+      device.className = "device " + btn.dataset.device + (sheetOpen && btn.dataset.device === "landscape" ? " inspecting" : "");
+    };
+    renderTools();
+    renderOpts();
+  </script>
+</body>
+</html>
