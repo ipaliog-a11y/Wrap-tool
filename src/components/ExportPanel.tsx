@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { REQUIREMENTS } from '../data/vehicles'
 import {
   exportUnder1MB,
@@ -15,6 +15,11 @@ interface Props {
   getCanvas: () => HTMLCanvasElement | null
   /** Vehicle folder id, so the 3D preview uses the right template net. */
   vehicleId?: string
+  /**
+   * Optional HTTPS URL of the original Tesla template PNG.
+   * When omitted, the download-template link is hidden and export still works.
+   */
+  templateUrl?: string
 }
 
 interface PreparedExport {
@@ -22,6 +27,9 @@ interface PreparedExport {
   validation: ValidationResult
   blob: Blob
   note: string
+  width: number
+  height: number
+  bytes: number
 }
 
 function download(blob: Blob, name: string) {
@@ -33,14 +41,39 @@ function download(blob: Blob, name: string) {
   URL.revokeObjectURL(url)
 }
 
-export default function ExportPanel({ getCanvas, vehicleId }: Props) {
+function pngFile(blob: Blob, fileName: string): File {
+  return new File([blob], fileName, { type: 'image/png' })
+}
+
+function canSharePngFile(file: File): boolean {
+  try {
+    return (
+      typeof navigator.share === 'function' &&
+      typeof navigator.canShare === 'function' &&
+      navigator.canShare({ files: [file] })
+    )
+  } catch {
+    return false
+  }
+}
+
+export default function ExportPanel({
+  getCanvas,
+  vehicleId,
+  templateUrl,
+}: Props) {
   const [baseName, setBaseName] = useState('my-wrap')
   const [prepared, setPrepared] = useState<PreparedExport | null>(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [shareAvailable, setShareAvailable] = useState(false)
+  const [shareHint, setShareHint] = useState('')
   const [uploadResult, setUploadResult] = useState<ValidationResult | null>(null)
   const [uploadName, setUploadName] = useState('')
-  const [previewCanvas, setPreviewCanvas] = useState<HTMLCanvasElement | null>(null)
+  const [previewCanvas, setPreviewCanvas] = useState<HTMLCanvasElement | null>(
+    null,
+  )
+  const prepareGen = useRef(0)
 
   const openPreview = () => {
     // A flattened copy at the moment of the click: the preview keeps showing
@@ -49,14 +82,20 @@ export default function ExportPanel({ getCanvas, vehicleId }: Props) {
   }
 
   const prepare = async (): Promise<PreparedExport | null> => {
+    const gen = ++prepareGen.current
     const canvas = getCanvas()
     if (!canvas) {
-      setPrepared(null)
-      setError('Nothing to export yet.')
+      if (gen === prepareGen.current) {
+        setPrepared(null)
+        setShareAvailable(false)
+        setError('Nothing to export yet.')
+      }
       return null
     }
     // PNG at the document size, then 512 if needed to meet the 1 MB cap.
+    // Never JPEG: Tesla Paint Shop requires PNG.
     const out = await exportUnder1MB(canvas)
+    if (gen !== prepareGen.current) return null
     const fileName = sanitizeBaseName(baseName) + '.png'
     const result: PreparedExport = {
       fileName,
@@ -69,27 +108,59 @@ export default function ExportPanel({ getCanvas, vehicleId }: Props) {
       ),
       blob: out.blob,
       note: out.note,
+      width: out.width,
+      height: out.height,
+      bytes: out.bytes,
     }
     setError('')
     setPrepared(result)
+    setShareAvailable(canSharePngFile(pngFile(result.blob, result.fileName)))
     return result
   }
 
-  const onValidate = async () => {
-    setBusy(true)
-    await prepare()
-    setBusy(false)
-  }
+  useEffect(() => {
+    setShareHint('')
+    const timer = window.setTimeout(() => {
+      void prepare()
+    }, 280)
+    return () => {
+      window.clearTimeout(timer)
+      prepareGen.current += 1
+    }
+    // Live checks follow the wrap name and the current flattened document.
+  }, [baseName, getCanvas])
 
-  // No window.confirm: blocking modals are unavailable in sandboxed embeds.
-  // A failing export surfaces an inline override instead of a dialog.
-  const onExport = async () => {
+  const onDownload = async () => {
     setBusy(true)
     const result = await prepare()
     setBusy(false)
     if (!result) return
-    if (!result.validation.ok) return
     download(result.blob, result.fileName)
+  }
+
+  const onShare = async () => {
+    setBusy(true)
+    const result = prepared ?? (await prepare())
+    setBusy(false)
+    if (!result) return
+    const file = pngFile(result.blob, result.fileName)
+    if (!canSharePngFile(file)) {
+      setShareAvailable(false)
+      setShareHint('Sharing is unavailable. Use Download PNG.')
+      return
+    }
+    try {
+      await navigator.share({
+        files: [file],
+        title: result.fileName,
+      })
+      setShareHint('')
+    } catch (err) {
+      const aborted =
+        err instanceof DOMException && err.name === 'AbortError'
+      if (aborted) return
+      setShareHint('Share failed. Use Download PNG.')
+    }
   }
 
   const onUploadValidate = (file: File) => {
@@ -122,6 +193,7 @@ export default function ExportPanel({ getCanvas, vehicleId }: Props) {
   }
 
   const sanitized = sanitizeBaseName(baseName)
+  const overLimit = Boolean(prepared && prepared.bytes > REQUIREMENTS.maxBytes)
 
   return (
     <section className="panel-section export-panel">
@@ -133,31 +205,50 @@ export default function ExportPanel({ getCanvas, vehicleId }: Props) {
           onChange={(e) => setBaseName(e.target.value)}
           maxLength={REQUIREMENTS.fileNameMaxLength}
           placeholder="my-wrap"
+          autoComplete="off"
+          spellCheck={false}
         />
       </label>
       {sanitized !== baseName.trim() && (
         <p className="warn">Name will be sanitized to "{sanitized}"</p>
       )}
-      <div className="row">
-        <button className="btn secondary" onClick={onValidate} disabled={busy}>
-          <Icon name="shield" />
-          Validate
-        </button>
-        <button className="btn primary" onClick={onExport} disabled={busy}>
-          <Icon name="download" />
-          Export PNG
-        </button>
-      </div>
-      <div className="row">
+      {prepared && (
+        <p className="hint export-meta">
+          {prepared.fileName} · {prepared.width} × {prepared.height} ·{' '}
+          {Math.round(prepared.bytes / 1024)} KB
+        </p>
+      )}
+      <div className="export-actions">
         <button
-          className="btn secondary"
+          className="btn secondary export-action"
+          type="button"
           onClick={openPreview}
           title="Spin the design on a 3D car"
         >
           <Icon name="cube" />
           3D Preview
         </button>
+        <button
+          className="btn primary export-action"
+          type="button"
+          onClick={() => void onDownload()}
+          disabled={busy}
+        >
+          <Icon name="download" />
+          Download PNG
+        </button>
+        {shareAvailable && (
+          <button
+            className="btn secondary export-action"
+            type="button"
+            onClick={() => void onShare()}
+            disabled={busy}
+          >
+            Share
+          </button>
+        )}
       </div>
+      {shareHint && <p className="warn">{shareHint}</p>}
       {error && (
         <div className="checks">
           <div className="check-line fail">
@@ -175,32 +266,41 @@ export default function ExportPanel({ getCanvas, vehicleId }: Props) {
               {c.label}
             </div>
           ))}
-          {!prepared.validation.ok && (
-            <>
-              <p className="warn">
-                This file does not meet Tesla’s requirements and may be rejected
-                by the Paint Shop.
-              </p>
-              <button
-                className="btn secondary"
-                onClick={() => download(prepared.blob, prepared.fileName)}
-              >
-                <Icon name="download" />
-                Download anyway
-              </button>
-            </>
+          {overLimit && (
+            <p className="warn">
+              The 512 PNG is still over 1 MB. Export stays PNG because Tesla
+              requires PNG.
+            </p>
+          )}
+          {!prepared.validation.ok && !overLimit && (
+            <p className="warn">
+              This file does not meet Tesla’s requirements and may be rejected
+              by the Paint Shop.
+            </p>
           )}
         </div>
       )}
+      {templateUrl ? (
+        <a
+          className="template-link export-template-link"
+          href={templateUrl}
+          download
+          target="_blank"
+          rel="noreferrer"
+        >
+          <Icon name="download" />
+          Download original template PNG
+        </a>
+      ) : null}
       <hr />
       <h3>Check an existing PNG</h3>
       <p className="hint">Validate a wrap you made in another tool.</p>
-      <label className="btn secondary file-btn">
+      <label className="btn secondary file-btn export-action">
         <Icon name="fileSearch" />
         Choose PNG to validate
         <input
           type="file"
-          accept="image/*"
+          accept="image/png,.png"
           hidden
           onChange={(e) => {
             const f = e.target.files?.[0]
