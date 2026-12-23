@@ -3,6 +3,8 @@ import { Vehicle, templateUrl } from '../data/vehicles'
 import {
   Bounds,
   buildNonWrapMask,
+  buildPanelMask,
+  buildTemplateLines,
   compositeLayers,
   compositeToCanvas,
   isResizable,
@@ -12,6 +14,8 @@ import {
   rotationOf,
   toLocalPoint,
 } from '../lib/layers'
+import { readRecentColors, rememberColor, rgbToHex } from '../lib/recentColors'
+import { floodPanel, panelEdgeTargets, snapBox, snapValue } from '../lib/snap'
 import {
   PaintStyle,
   PATTERN_OPTIONS,
@@ -23,7 +27,8 @@ import { WrapDocument } from '../lib/useWrapDocument'
 import { Icon, IconName } from './icons'
 import IconPicker from './IconPicker'
 
-export type Tool = 'brush' | 'eraser' | 'fill' | 'text' | 'move' | 'pan'
+export type Tool = 'brush' | 'eraser' | 'fill' | 'pick' | 'text' | 'move' | 'pan'
+type FillMode = 'region' | 'panel'
 
 // Size of the on-screen canvas in device pixels. The document (canvasSize) is
 // fitted into it, so display pixels and document pixels are never 1:1.
@@ -123,13 +128,19 @@ export default function WrapCanvas({
   const templateImgRef = useRef<HTMLImageElement | null>(null)
   // Prebuilt scrim over the non-wrap area; rebuilt only when the template changes.
   const maskRef = useRef<HTMLCanvasElement | null>(null)
+  const linesRef = useRef<HTMLCanvasElement | null>(null)
+  const panelMaskRef = useRef<Uint8Array | null>(null)
+  const panelEdgesRef = useRef<{ xs: number[]; ys: number[] }>({ xs: [], ys: [] })
 
   const [tool, setTool] = useState<Tool>('brush')
   const [paintStyle, setPaintStyle] = useState<PaintStyle>(DEFAULT_PAINT_STYLE)
   const [brushSize, setBrushSize] = useState(12)
   const [mirror, setMirror] = useState(false)
   const [dimNonWrap, setDimNonWrap] = useState(true)
+  const [showLines, setShowLines] = useState(true)
+  const [fillMode, setFillMode] = useState<FillMode>('panel')
   const [showGuides, setShowGuides] = useState(true)
+  const [recentColors, setRecentColors] = useState<string[]>(() => readRecentColors())
   const [zoom, setZoom] = useState(1)
   const [offset, setOffset] = useState({ x: 0, y: 0 })
   const [templateStatus, setTemplateStatus] = useState<TemplateStatus>('loading')
@@ -207,11 +218,18 @@ export default function WrapCanvas({
     img.onload = () => {
       templateImgRef.current = img
       maskRef.current = buildNonWrapMask(img, canvasSize)
+      linesRef.current = buildTemplateLines(img, canvasSize)
+      const panelMask = buildPanelMask(img, canvasSize)
+      panelMaskRef.current = panelMask
+      panelEdgesRef.current = panelEdgeTargets(panelMask, canvasSize)
       setTemplateStatus('ready')
     }
     img.onerror = () => {
       templateImgRef.current = null
       maskRef.current = null
+      linesRef.current = null
+      panelMaskRef.current = null
+      panelEdgesRef.current = { xs: [], ys: [] }
       setTemplateStatus('error')
     }
     img.src = templateUrl(vehicle)
@@ -245,6 +263,12 @@ export default function WrapCanvas({
     // does. Paint reads at full strength exactly where it will show on the car.
     if (dimNonWrap && maskRef.current) {
       ctx.drawImage(maskRef.current, 0, 0)
+    }
+
+    // Panel outlines sit above the artwork and the dim scrim. Export never
+    // calls this preview path, so the lines stay out of the PNG.
+    if (showLines && linesRef.current) {
+      ctx.drawImage(linesRef.current, 0, 0)
     }
 
     if (showGuides) {
@@ -306,6 +330,7 @@ export default function WrapCanvas({
     selected,
     selectedBounds,
     showGuides,
+    showLines,
     dimNonWrap,
     templateStatus,
     viewScale,
@@ -314,6 +339,10 @@ export default function WrapCanvas({
   useEffect(() => {
     render()
   })
+
+  useEffect(() => {
+    if (doc.selected?.kind === 'text') setTextValue(doc.selected.text)
+  }, [doc.selectedId])
 
   const toCanvasCoords = (e: React.PointerEvent) => {
     const display = displayRef.current!
@@ -372,12 +401,82 @@ export default function WrapCanvas({
    * stamped into the paint layer. Seeding one neighbour per contiguous run
    * keeps the stack holding spans rather than pixels.
    */
+  const stampVisited = (visited: Uint8Array) => {
+    const w = canvasSize
+    const h = canvasSize
+    // Stamp the mask into the paint layer, translated into its local space.
+    // The fill style is built in this layer's space so gradients/patterns are
+    // anchored to the canvas and never drift with panning or zooming.
+    const layer = doc.activePaintLayer
+    const ctx = doc.getPaintContext()
+    const lw = layer.canvas.width
+    const lh = layer.canvas.height
+    const fillStyle = paintStyleFor(paintStyle, ctx)
+    const ox = Math.round(layer.x)
+    const oy = Math.round(layer.y)
+    const stamp = document.createElement('canvas')
+    stamp.width = w
+    stamp.height = h
+    const sctx = stamp.getContext('2d')!
+    // Region mask: opaque where the fill applies.
+    const mask = sctx.createImageData(w, h)
+    for (let p = 0; p < w * h; p++) {
+      if (!visited[p]) continue
+      mask.data[p * 4 + 3] = 255
+    }
+    sctx.putImageData(mask, 0, 0)
+    const tmp = document.createElement('canvas')
+    tmp.width = w
+    tmp.height = h
+    const tctx = tmp.getContext('2d')!
+    tctx.fillStyle = fillStyle
+    tctx.fillRect(0, 0, w, h)
+    tctx.globalCompositeOperation = 'destination-in'
+    tctx.drawImage(stamp, 0, 0)
+    // Copy only the stamped pixels into the layer.
+    const target = ctx.getImageData(0, 0, lw, lh)
+    const td = target.data
+    const src = tctx.getImageData(0, 0, w, h).data
+    for (let p = 0; p < w * h; p++) {
+      if (!visited[p]) continue
+      const dx = p % w
+      const dy = (p - dx) / w
+      const lx = dx - ox
+      const ly = dy - oy
+      if (lx < 0 || ly < 0 || lx >= lw || ly >= lh) continue
+      const i = (ly * lw + lx) * 4
+      const si = p * 4
+      td[i] = src[si]
+      td[i + 1] = src[si + 1]
+      td[i + 2] = src[si + 2]
+      td[i + 3] = 255
+    }
+    ctx.putImageData(target, 0, 0)
+    doc.notePaint()
+  }
+
   const fillRegion = (px: number, py: number) => {
     const w = canvasSize
     const h = canvasSize
     const x0 = Math.floor(px)
     const y0 = Math.floor(py)
     if (x0 < 0 || y0 < 0 || x0 >= w || y0 >= h) return
+
+    if (fillMode === 'panel') {
+      const mask = panelMaskRef.current
+      if (!mask) {
+        setNotice('Panel fill needs the vehicle template.')
+        return
+      }
+      const panel = floodPanel(mask, w, x0, y0)
+      if (!panel) {
+        setNotice('Click a white panel on the template to fill that panel.')
+        return
+      }
+      setNotice('')
+      stampVisited(panel)
+      return
+    }
 
     const flat = compositeToCanvas(doc.layers, canvasSize)
     const data = flat.getContext('2d')!.getImageData(0, 0, w, h).data
@@ -441,60 +540,43 @@ export default function WrapCanvas({
       }
     }
 
-    // Stamp the mask into the paint layer, translated into its local space.
-    // The fill style is built in this layer's space so gradients/patterns are
-    // anchored to the canvas and never drift with panning or zooming.
-    const layer = doc.activePaintLayer
-    const ctx = doc.getPaintContext()
-    const lw = layer.canvas.width
-    const lh = layer.canvas.height
-    const fillStyle = paintStyleFor(paintStyle, ctx)
-    const ox = Math.round(layer.x)
-    const oy = Math.round(layer.y)
-    const stamp = document.createElement('canvas')
-    stamp.width = w
-    stamp.height = h
-    const sctx = stamp.getContext('2d')!
-    // Region mask: opaque where the fill applies.
-    const mask = sctx.createImageData(w, h)
-    for (let p = 0; p < w * h; p++) {
-      if (!visited[p]) continue
-      mask.data[p * 4 + 3] = 255
-    }
-    sctx.putImageData(mask, 0, 0)
-    const tmp = document.createElement('canvas')
-    tmp.width = w
-    tmp.height = h
-    const tctx = tmp.getContext('2d')!
-    tctx.fillStyle = fillStyle
-    tctx.fillRect(0, 0, w, h)
-    tctx.globalCompositeOperation = 'destination-in'
-    tctx.drawImage(stamp, 0, 0)
-    // Copy only the stamped pixels into the layer.
-    const target = ctx.getImageData(0, 0, lw, lh)
-    const td = target.data
-    const src = tctx.getImageData(0, 0, w, h).data
-    for (let p = 0; p < w * h; p++) {
-      if (!visited[p]) continue
-      const dx = p % w
-      const dy = (p - dx) / w
-      const lx = dx - ox
-      const ly = dy - oy
-      if (lx < 0 || ly < 0 || lx >= lw || ly >= lh) continue
-      const i = (ly * lw + lx) * 4
-      const si = p * 4
-      td[i] = src[si]
-      td[i + 1] = src[si + 1]
-      td[i + 2] = src[si + 2]
-      td[i + 3] = 255
-    }
-    ctx.putImageData(target, 0, 0)
-    doc.notePaint()
+    stampVisited(visited)
   }
 
   const floodFill = (px: number, py: number) => {
     fillRegion(px, py)
     if (mirror) fillRegion(canvasSize - px, py)
+  }
+
+  const rememberPaintColor = (color: string) => {
+    setRecentColors((prev) => rememberColor(color, prev))
+  }
+
+  const pickColor = (px: number, py: number) => {
+    const x = Math.floor(px)
+    const y = Math.floor(py)
+    if (x < 0 || y < 0 || x >= canvasSize || y >= canvasSize) return
+    const flat = compositeToCanvas(doc.layers, canvasSize)
+    const data = flat.getContext('2d')!.getImageData(x, y, 1, 1).data
+    const color = rgbToHex(data[0], data[1], data[2])
+    setPaintStyle((s) => ({ ...s, color }))
+    rememberPaintColor(color)
+    setTool('brush')
+  }
+
+  const snapTargets = () => {
+    const size = canvasSize
+    const xs = [0, size / 2, size]
+    const ys = [0, size / 2, size]
+    if (showGuides) {
+      for (let i = 1; i < 4; i++) {
+        xs.push((size / 4) * i)
+        ys.push((size / 4) * i)
+      }
+    }
+    xs.push(...panelEdgesRef.current.xs)
+    ys.push(...panelEdgesRef.current.ys)
+    return { xs, ys, threshold: 8 / viewScale }
   }
 
   const canvasPoint = (clientX: number, clientY: number) => {
@@ -598,6 +680,11 @@ export default function WrapCanvas({
     }
     const p = toCanvasCoords(e)
 
+    if (tool === 'pick') {
+      pickColor(p.x, p.y)
+      return
+    }
+
     if (tool === 'move') {
       // Handles on the current selection win over re-selecting. They are
       // compared in the layer's own frame, so they stay grabbable when rotated.
@@ -669,6 +756,18 @@ export default function WrapCanvas({
         )
         return
       }
+      if (fillMode === 'panel') {
+        const mask = panelMaskRef.current
+        if (!mask) {
+          setNotice('Panel fill needs the vehicle template.')
+          return
+        }
+        if (!floodPanel(mask, canvasSize, p.x, p.y)) {
+          setNotice('Click a white panel on the template to fill that panel.')
+          return
+        }
+        setNotice('')
+      }
       pendingFill.current = p
     } else if (tool === 'text') {
       const value = textValue.trim()
@@ -728,7 +827,14 @@ export default function WrapCanvas({
       // Uniform scale about the opposite corner. The pointer offset is taken
       // back into the layer's frame so this behaves the same at any rotation.
       const r = resizeStart.current
-      const p = toCanvasCoords(e)
+      let p = toCanvasCoords(e)
+      if (Math.abs(r.rotation) < 0.01) {
+        const targets = snapTargets()
+        p = {
+          x: snapValue(p.x, targets.xs, targets.threshold),
+          y: snapValue(p.y, targets.ys, targets.threshold),
+        }
+      }
       const v = rotateVector(
         { x: p.x - r.fixed.x, y: p.y - r.fixed.y },
         -r.rotation,
@@ -768,9 +874,24 @@ export default function WrapCanvas({
       }
       const d = dragStart.current
       const p = toCanvasCoords(e)
+      const layer = doc.layers.find((l) => l.id === d.layerId)
+      if (!layer) return
+      const nx = d.lx + (p.x - d.x)
+      const ny = d.ly + (p.y - d.y)
+      const bounds = layerBounds({ ...layer, x: nx, y: ny }, canvasSize)
+      const targets = snapTargets()
+      const snapped = snapBox(
+        bounds.x,
+        bounds.y,
+        bounds.w,
+        bounds.h,
+        targets.xs,
+        targets.ys,
+        targets.threshold,
+      )
       doc.updateLayer(d.layerId, {
-        x: d.lx + (p.x - d.x),
-        y: d.ly + (p.y - d.y),
+        x: nx + (snapped.x - bounds.x),
+        y: ny + (snapped.y - bounds.y),
       })
       return
     }
@@ -894,6 +1015,7 @@ export default function WrapCanvas({
         b: 'brush',
         e: 'eraser',
         g: 'fill',
+        i: 'pick',
         t: 'text',
         v: 'move',
         h: 'pan',
@@ -928,12 +1050,16 @@ export default function WrapCanvas({
   const tools: [Tool, string, string, IconName][] = [
     ['brush', 'Brush', 'Paint on the Paint layer', 'brush'],
     ['eraser', 'Eraser', 'Erase on the Paint layer', 'eraser'],
-    ['fill', 'Fill', 'Flood fill what you see, onto the Paint layer', 'fill'],
-    ['text', 'Text', 'Place text from the toolbar field as a new layer', 'text'],
+    ['fill', 'Fill', 'Fill a template panel, or a matching colour region', 'fill'],
+    ['pick', 'Pick', 'Sample a colour from the canvas', 'dropper'],
+    ['text', 'Text', 'Place text, or edit the selected text layer', 'text'],
     ['move', 'Move', 'Select, drag and resize a layer', 'move'],
   ]
 
-  const showPaintOpts = tool === 'brush' || tool === 'eraser' || tool === 'fill'
+  const showPaintOpts =
+    tool === 'brush' || tool === 'eraser' || tool === 'fill' || tool === 'pick'
+  const editingText =
+    selected?.kind === 'text' && (tool === 'text' || tool === 'move')
 
   return (
     <div className="editor">
@@ -1007,6 +1133,18 @@ export default function WrapCanvas({
               onChange={(e) => setDimNonWrap(e.target.checked)}
             />
             Dim non-wrap areas
+          </label>
+          <label
+            className="check"
+            title="Draw the official panel outlines over the artwork"
+          >
+            <input
+              type="checkbox"
+              checked={showLines && templateStatus === 'ready'}
+              disabled={templateStatus !== 'ready'}
+              onChange={(e) => setShowLines(e.target.checked)}
+            />
+            Template lines
           </label>
           <label className="check">
             <input
@@ -1188,12 +1326,55 @@ export default function WrapCanvas({
               <input
                 type="color"
                 value={paintStyle.color}
-                onChange={(e) =>
-                  setPaintStyle((s) => ({ ...s, color: e.target.value }))
-                }
+                onChange={(e) => {
+                  const color = e.target.value
+                  setPaintStyle((s) => ({ ...s, color }))
+                  rememberPaintColor(color)
+                }}
                 title="Color"
                 aria-label="Color"
               />
+              {recentColors.length > 0 && (
+                <div className="recent-colors" aria-label="Recent colors">
+                  {recentColors.map((color) => (
+                    <button
+                      key={color}
+                      type="button"
+                      className={
+                        'recent-swatch' +
+                        (paintStyle.color.toLowerCase() === color ? ' active' : '')
+                      }
+                      style={{ background: color }}
+                      title={color}
+                      aria-label={'Use ' + color}
+                      onClick={() => {
+                        setPaintStyle((s) => ({ ...s, color }))
+                        rememberPaintColor(color)
+                      }}
+                    />
+                  ))}
+                </div>
+              )}
+              {tool === 'fill' && (
+                <>
+                  <button
+                    type="button"
+                    className={'tool' + (fillMode === 'panel' ? ' active' : '')}
+                    title="Fill only the template panel you click"
+                    onClick={() => setFillMode('panel')}
+                  >
+                    Panel
+                  </button>
+                  <button
+                    type="button"
+                    className={'tool' + (fillMode === 'region' ? ' active' : '')}
+                    title="Fill the matching colour region you can see"
+                    onClick={() => setFillMode('region')}
+                  >
+                    Region
+                  </button>
+                </>
+              )}
               {paintStyle.kind === 'gradient' && (
                 <input
                   type="color"
@@ -1271,7 +1452,7 @@ export default function WrapCanvas({
               )}
             </>
           )}
-          {tool === 'text' && (
+          {tool === 'text' && !editingText && (
             <input
               className="text-input"
               type="text"
@@ -1280,6 +1461,48 @@ export default function WrapCanvas({
               placeholder="Type text, then click the canvas"
               aria-label="Text to place"
             />
+          )}
+          {editingText && selected?.kind === 'text' && (
+            <>
+              <input
+                className="text-input"
+                type="text"
+                value={selected.text}
+                aria-label="Edit text"
+                onFocus={() => doc.snapshot()}
+                onChange={(e) => {
+                  const text = e.target.value
+                  doc.updateLayer(selected.id, {
+                    text,
+                    name: text.length > 18 ? text.slice(0, 18) + '...' : text || 'Text',
+                  })
+                }}
+              />
+              <input
+                type="color"
+                value={selected.color}
+                title="Text color"
+                aria-label="Text color"
+                onPointerDown={() => doc.snapshot()}
+                onChange={(e) =>
+                  doc.updateLayer(selected.id, { color: e.target.value })
+                }
+              />
+              <label className="slider-label">
+                Size
+                <input
+                  type="range"
+                  min={12}
+                  max={160}
+                  value={Math.round(selected.fontSize)}
+                  onPointerDown={() => doc.snapshot()}
+                  onChange={(e) =>
+                    doc.updateLayer(selected.id, { fontSize: +e.target.value })
+                  }
+                />
+                <span className="slider-value">{Math.round(selected.fontSize)}</span>
+              </label>
+            </>
           )}
           {tool === 'move' && isResizable(selected) && (
             <>

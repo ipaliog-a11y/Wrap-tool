@@ -25,6 +25,7 @@ type SnapLayer =
       id: number
       name: string
       visible: boolean
+      opacity: number
       x: number
       y: number
       image: ImageData
@@ -95,6 +96,8 @@ export interface WrapDocument {
     fontSize: number,
   ): void
   removeLayer(id: number): void
+  duplicateLayer(id: number): void
+  renameLayer(id: number, name: string): void
   toggleVisible(id: number): void
   moveInStack(id: number, delta: number): void
   clearAll(): void
@@ -151,6 +154,7 @@ export function useWrapDocument(canvasSize: number): WrapDocument {
           id: l.id,
           name: l.name,
           visible: l.visible,
+          opacity: l.opacity ?? 1,
           x: l.x,
           y: l.y,
           image,
@@ -179,6 +183,7 @@ export function useWrapDocument(canvasSize: number): WrapDocument {
           id: sl.id,
           name: sl.name,
           visible: sl.visible,
+          opacity: sl.opacity,
           x: sl.x,
           y: sl.y,
           canvas,
@@ -245,6 +250,7 @@ export function useWrapDocument(canvasSize: number): WrapDocument {
           id,
           name,
           visible: true,
+          opacity: 1,
           x: fit.x,
           y: fit.y,
           scale: fit.scale,
@@ -270,6 +276,7 @@ export function useWrapDocument(canvasSize: number): WrapDocument {
           id,
           name: text.length > 18 ? text.slice(0, 18) + '...' : text,
           visible: true,
+          opacity: 1,
           x,
           y,
           text,
@@ -298,6 +305,43 @@ export function useWrapDocument(canvasSize: number): WrapDocument {
       setSelectedId((s) => (s === id ? null : s))
     },
     [layers, snapshot],
+  )
+
+  const duplicateLayer = useCallback(
+    (id: number) => {
+      const source = layers.find((l) => l.id === id)
+      if (!source) return
+      snapshot()
+      const nextIdValue = nextId.current++
+      const name = source.name.length > 24 ? source.name : source.name + ' copy'
+      let copy: Layer
+      if (source.kind === 'paint') {
+        const canvas = document.createElement('canvas')
+        canvas.width = source.canvas.width
+        canvas.height = source.canvas.height
+        canvas.getContext('2d')!.drawImage(source.canvas, 0, 0)
+        copy = { ...source, id: nextIdValue, name, canvas, x: source.x + 16, y: source.y + 16 }
+      } else {
+        copy = { ...source, id: nextIdValue, name, x: source.x + 16, y: source.y + 16 }
+      }
+      const at = layers.findIndex((l) => l.id === id) + 1
+      setLayers((ls) => {
+        const next = [...ls]
+        next.splice(Math.min(at, next.length), 0, copy)
+        return next
+      })
+      setSelectedId(nextIdValue)
+    },
+    [layers, snapshot],
+  )
+
+  const renameLayer = useCallback(
+    (id: number, name: string) => {
+      const trimmed = name.trim().slice(0, 30)
+      if (!trimmed) return
+      setLayers((ls) => ls.map((l) => (l.id === id ? { ...l, name: trimmed } : l)))
+    },
+    [],
   )
 
   const toggleVisible = useCallback(
@@ -390,6 +434,8 @@ export function useWrapDocument(canvasSize: number): WrapDocument {
     addImageLayer,
     addTextLayer,
     removeLayer,
+    duplicateLayer,
+    renameLayer,
     toggleVisible,
     moveInStack,
     clearAll,

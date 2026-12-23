@@ -176,10 +176,21 @@
 .editor-opts .style-select,
 .editor-opts .num-input { height: 36px; }
 .editor-opts .tool { min-height: 36px; }
+.recent-colors { display: flex; gap: 6px; align-items: center; }
+.recent-swatch {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 2px solid var(--border);
+  padding: 0;
+  cursor: pointer;
+}
+.recent-swatch.active { border-color: var(--accent); }
+.studio.editor-shell .recent-swatch { width: 36px; height: 36px; }
 
 .editor-tools {
   display: grid;
-  grid-template-columns: repeat(6, 1fr);
+  grid-template-columns: repeat(4, 1fr);
   gap: 4px;
 }
 .editor-tools .tool {
@@ -210,7 +221,7 @@
   position: absolute;
   top: 8px;
   right: 8px;
-  bottom: 128px;
+  bottom: 188px;
   z-index: 40;
   width: min(320px, calc(100% - 16px));
   max-height: none;
@@ -329,6 +340,10 @@
 }
 .editor-sheet .hint { padding: 0 0 8px; }
 
+.studio.editor-shell .layer-edit .text-input,
+.studio.editor-shell .layer-edit input[type='range'] {
+  min-height: 44px;
+}
 .studio.editor-shell .layer-eye,
 .studio.editor-shell .layer-btn,
 .studio.editor-shell .layer-name {
@@ -393,5 +408,5 @@
     height: 100%;
   }
   .sheet-close { display: grid; }
-  .view-menu { top: 8px; bottom: 128px; }
+  .view-menu { top: 8px; bottom: 188px; }
 }

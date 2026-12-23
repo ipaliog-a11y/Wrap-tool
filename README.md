@@ -7,7 +7,7 @@ Design custom wraps for your Tesla's Paint Shop 3D visualization directly in the
 ### Install on Android
 Open the live site in **Chrome**. After a visit, Chrome will offer **Install app** (or tap **⋮ → Add to Home screen / Install app**). It then launches full-screen like a native app — no Play Store needed. iPhone: Safari → Share → Add to Home Screen.
 
-Built as a companion to Tesla's official [`teslamotors/custom-wraps`](https://github.com/teslamotors/custom-wraps) template repository. Templates and vehicle images are fetched from that repo at runtime, so nothing is bundled and assets stay up to date.
+Built as a companion to Tesla's official [`teslamotors/custom-wraps`](https://github.com/teslamotors/custom-wraps) template repository. Templates and vehicle images are fetched from that repo at runtime, so nothing is bundled and assets stay up to date. After the first successful fetch, the installed app keeps those images for offline use. Saved designs show a thumbnail of the wrap on the home screen.
 
 ---
 
@@ -29,16 +29,19 @@ The home screen lists saved designs, then all 12 Tesla vehicle/variant templates
 ### Design editor
 A canvas-based editor laid over your vehicle's official `template.png`:
 
-- **Layers** — every imported image and every piece of text becomes its own layer. Select, reorder, hide and delete them from the Layers sheet, or from the right panel on a wide landscape screen. Brush, eraser and fill always draw on the single Paint layer.
+- **Layers** — every imported image and every piece of text becomes its own layer. Select, reorder, hide, duplicate, rename, set opacity, and delete them from the Layers sheet, or from the right panel on a wide landscape screen. Brush, eraser and fill draw on the paint layer tagged brush.
 - **Move** — drag any layer with the Move tool. This is **non-destructive**: content dragged past the edge is hidden, not cropped, and comes back if you drag it in again.
 - **Resize** — drag the corner handles of a selected image or text layer, or use the Scale slider. Always uniform, so photos never distort.
 - **Brush** and **Eraser** with adjustable color, size, gradients and patterns
-- **Flood fill** — fills the region you can actually see (sampled from the flattened composite), with a colour tolerance so antialiased edges don't leave a halo
-- **Text** placement with custom color and size, as its own movable, resizable layer
+- **Flood fill** — Panel fill paints only the template panel you click. Region fill still paints a matching colour area, with a colour tolerance so antialiased edges don't leave a halo
+- **Eyedropper** and recent colours, so a wrap can reuse a colour already on the canvas
+- **Text** placement with custom color and size. Select a text layer to change the words, size, and colour
+- **Snap** — moving a layer snaps its edges and centre to the canvas, the guides, and the template panel edges
 - **Icons / stickers** — drop emoji as layers
 - **Add image** — import any photo; it is **cover-fitted** to the square without distortion, then free to move and resize
 - **Import template** — add the official template as a layer to trace over
 - **Dim non-wrap areas** toggle — shades the parts of the square the wrap doesn't cover, so your colours read at full strength exactly where they'll show on the car
+- **Template lines** toggle — draws the official panel outlines over the artwork. The lines stay out of the exported PNG
 - **Grid guides** toggle for alignment
 - **Undo / Redo** — up to 30 steps covering every edit, capped at 64 MB of history
 - **Zoom / Pan** for detail work, including pinch zoom and two-finger pan; panning is clamped so the artwork can't be lost off-screen
@@ -48,7 +51,7 @@ A canvas-based editor laid over your vehicle's official `template.png`:
 - **Live validation** against Tesla's exact requirements: PNG format, square 512×512–1024×1024 px, ≤ 1 MB, and filename rules (letters/numbers/spaces/`-`/`_`, ≤ 30 chars, auto-sanitized)
 - **PNG export** — export tries a 1024² PNG, then a 512² PNG, to meet Tesla's 1 MB cap. JPEG is not offered, because the Paint Shop requires PNG. If even the 512² PNG is over 1 MB, the file is still PNG and the export check reports that it is over the limit.
 - **Export PNG** — one square PNG per wrap, which is what every vehicle template in the official repo expects
-- **3D preview** — spin the design on a simplified car before you export
+- **3D preview** — spin the design on a simplified body shaped for the sedan, Model Y, Model S, Model X, or Cybertruck
 - **Share** — on phones that can share a file, send the PNG from the Export sheet. Download stays available.
 - **Check an existing PNG** — validate a wrap you made in another tool (Photoshop, Figma, etc.)
 
@@ -135,7 +138,8 @@ You can have up to 10 wraps from the mobile app and up to 10 from a USB drive.
     ├── lib/
     │   ├── layers.ts            # layer model, compositing, bounds, hit testing
     │   ├── useWrapDocument.ts   # layers + selection + undo history + export
-    │   ├── designStore.ts       # IndexedDB persistence
+    │   ├── designStore.ts       # IndexedDB persistence and design thumbnails
+    │   ├── snap.ts              # snap targets and per-panel fill
     │   ├── wrapMaps.ts          # measured 3D preview panel maps
     │   ├── paintStyle.ts        # solid / gradient / pattern brushes
     │   └── validate.ts          # validation + exportUnder1MB compression
@@ -143,7 +147,7 @@ You can have up to 10 wraps from the mobile app and up to 10 from a USB drive.
         ├── VehiclePicker.tsx    # vehicle grid
         ├── Studio.tsx           # layout, document owner, template download
         ├── WrapCanvas.tsx       # the canvas editor
-        ├── LayersPanel.tsx      # layer list: select, reorder, hide, delete
+        ├── LayersPanel.tsx      # layer list: select, reorder, hide, duplicate, rename, opacity, delete
         ├── IconPicker.tsx       # sticker drawer
         ├── ThreeDPreview.tsx    # three.js wrap preview
         └── ExportPanel.tsx      # validation + export + existing-PNG checker
