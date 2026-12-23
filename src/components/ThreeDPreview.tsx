@@ -306,16 +306,177 @@ function truckProfile(): THREE.Shape {
   return new THREE.Shape(pts.map(([x, y]) => new THREE.Vector2(x, y)))
 }
 
+/** Shared lower body: bumper extents stay at +/-2.2 and the arches stay on the wheels. */
+function lowerBody(g: number): [number, number][] {
+  return [
+    [-2.2, g],
+    [-1.66, g],
+    [-1.52, 0.57],
+    [-1.34, 0.74],
+    [-1.15, 0.82],
+    [-0.96, 0.74],
+    [-0.78, 0.57],
+    [-0.64, g],
+    [0.64, g],
+    [0.78, 0.57],
+    [0.96, 0.74],
+    [1.15, 0.82],
+    [1.34, 0.74],
+    [1.52, 0.57],
+    [1.66, g],
+    [2.2, g],
+  ]
+}
+
+function shapeFrom(pts: [number, number][]): THREE.Shape {
+  return new THREE.Shape(pts.map(([x, y]) => new THREE.Vector2(x, y)))
+}
+
+/** Model Y: taller crossover, higher roof, upright hatch. */
+function modelYProfile(): THREE.Shape {
+  const g = CAR.ground
+  return shapeFrom([
+    ...lowerBody(g),
+    [2.2, 0.7],
+    [1.95, 0.98],
+    [1.2, 1.02],
+    [0.78, 1.08],
+    [0.52, 1.12],
+    [0.22, 1.46],
+    [-0.02, 1.7],
+    [-1.05, 1.72],
+    [-1.55, 1.62],
+    [-1.9, 1.28],
+    [-2.1, 1.08],
+    [-2.2, 0.98],
+  ])
+}
+
+function modelYGlass(): THREE.Shape {
+  return shapeFrom([
+    [0.48, 1.14],
+    [0.2, 1.44],
+    [-0.04, 1.62],
+    [-1.02, 1.64],
+    [-1.48, 1.54],
+    [-1.78, 1.26],
+    [-1.55, 1.16],
+    [-0.9, 1.12],
+    [0.1, 1.12],
+  ])
+}
+
+/** Model S: longer hood, lower roof, fastback tail. */
+function modelSProfile(): THREE.Shape {
+  const g = CAR.ground
+  return shapeFrom([
+    ...lowerBody(g),
+    [2.2, 0.58],
+    [2.02, 0.78],
+    [1.15, 0.84],
+    [0.7, 0.9],
+    [0.42, 0.94],
+    [0.18, 1.04],
+    [-0.02, 1.2],
+    [-0.95, 1.22],
+    [-1.45, 1.08],
+    [-1.85, 0.94],
+    [-2.08, 0.88],
+    [-2.2, 0.84],
+  ])
+}
+
+function modelSGlass(): THREE.Shape {
+  return shapeFrom([
+    [0.38, 0.96],
+    [0.16, 1.04],
+    [-0.04, 1.16],
+    [-0.92, 1.17],
+    [-1.38, 1.04],
+    [-1.7, 0.94],
+    [-1.5, 0.94],
+    [-0.7, 0.94],
+    [0.05, 0.94],
+  ])
+}
+
+/** Model X: tall cabin like a crossover, with a more raked windshield. */
+function modelXProfile(): THREE.Shape {
+  const g = CAR.ground
+  return shapeFrom([
+    ...lowerBody(g),
+    [2.2, 0.68],
+    [1.98, 0.94],
+    [1.25, 0.98],
+    [0.82, 1.04],
+    [0.55, 1.08],
+    [0.08, 1.28],
+    [-0.28, 1.58],
+    [-1.2, 1.64],
+    [-1.7, 1.4],
+    [-2.0, 1.1],
+    [-2.12, 0.98],
+    [-2.2, 0.9],
+  ])
+}
+
+function modelXGlass(): THREE.Shape {
+  return shapeFrom([
+    [0.5, 1.1],
+    [0.06, 1.26],
+    [-0.3, 1.5],
+    [-1.16, 1.56],
+    [-1.6, 1.34],
+    [-1.88, 1.1],
+    [-1.58, 1.08],
+    [-0.85, 1.08],
+    [0.12, 1.08],
+  ])
+}
+
+type BodyKind = 'sedan' | 'suv' | 'longSedan' | 'falcon'
+
+function bodyKind(vehicleId?: string): BodyKind {
+  if (!vehicleId) return 'sedan'
+  if (vehicleId.startsWith('modely')) return 'suv'
+  if (vehicleId.startsWith('models')) return 'longSedan'
+  if (vehicleId.startsWith('modelx')) return 'falcon'
+  return 'sedan'
+}
+
+function bodySpec(kind: BodyKind): {
+  roof: number
+  noseTop: number
+  tailTop: number
+  profile: THREE.Shape
+  glass: THREE.Shape
+} {
+  if (kind === 'suv')
+    return { roof: 1.72, noseTop: 0.98, tailTop: 0.98, profile: modelYProfile(), glass: modelYGlass() }
+  if (kind === 'longSedan')
+    return { roof: 1.22, noseTop: 0.78, tailTop: 0.84, profile: modelSProfile(), glass: modelSGlass() }
+  if (kind === 'falcon')
+    return { roof: 1.64, noseTop: 0.94, tailTop: 0.9, profile: modelXProfile(), glass: modelXGlass() }
+  return {
+    roof: CAR.sedanRoof,
+    noseTop: 0.9,
+    tailTop: 1.08,
+    profile: sedanProfile(),
+    glass: sedanGlassShape(),
+  }
+}
+
 /**
- * Build a sedan: extruded side profile (flanks = the wrap's side region,
- * top run = the roof region, nose/tail faces = front/rear regions), an
- * inset dark glasshouse slab, wheels with 5-spoke hubs and dark half-disc
- * wells filling the arches.
+ * Build a passenger car: extruded side profile (flanks = the wrap's side
+ * region, top run = the roof region, nose/tail faces = front/rear regions),
+ * an inset dark glasshouse slab, and wheels. The UV maps stay on the shared
+ * length and wheel positions; only the silhouette changes by vehicle.
  */
-function buildSedanBody(ctx: BuildCtx, map: WrapMap) {
+function buildSedanBody(ctx: BuildCtx, map: WrapMap, kind: BodyKind) {
+  const spec = bodySpec(kind)
   const depth = CAR.width - 2 * BEVEL // bevel flares BEVEL beyond each flank
   const bodyGeo = ctx.add(
-    new THREE.ExtrudeGeometry(sedanProfile(), {
+    new THREE.ExtrudeGeometry(spec.profile, {
       steps: 1,
       depth,
       bevelEnabled: true,
@@ -325,14 +486,14 @@ function buildSedanBody(ctx: BuildCtx, map: WrapMap) {
       curveSegments: 6,
       UVGenerator: makeWallUV(map, {
         depth,
-        topY: CAR.sedanRoof,
-        noseTopY: 0.9,
-        tailTopY: 1.08,
+        topY: spec.roof,
+        noseTopY: spec.noseTop,
+        tailTopY: spec.tailTop,
       }),
     }),
   )
   bodyGeo.translate(0, 0, -depth / 2)
-  remapCapUVs(bodyGeo, map, CAR.sedanRoof)
+  remapCapUVs(bodyGeo, map, spec.roof)
   ctx.group.add(new THREE.Mesh(bodyGeo, ctx.wrapMat))
 
   // Glasshouse: a slab of the window band, protruding 2cm from the outer
@@ -340,7 +501,7 @@ function buildSedanBody(ctx: BuildCtx, map: WrapMap) {
   // windshield and rear glass rakes.
   const glassDepth = CAR.width + 0.04
   const glassGeo = ctx.add(
-    new THREE.ExtrudeGeometry(sedanGlassShape(), {
+    new THREE.ExtrudeGeometry(spec.glass, {
       steps: 1,
       depth: glassDepth,
       bevelEnabled: false,
@@ -448,7 +609,12 @@ function buildWheels(ctx: BuildCtx) {
 }
 
 /** Build the full car. Returns the group plus everything to dispose. */
-function buildCar(design: HTMLCanvasElement, map: WrapMap, isTruck: boolean) {
+function buildCar(
+  design: HTMLCanvasElement,
+  map: WrapMap,
+  isTruck: boolean,
+  kind: BodyKind,
+) {
   const group = new THREE.Group()
   const geometries: THREE.BufferGeometry[] = []
   const materials: THREE.Material[] = []
@@ -495,7 +661,7 @@ function buildCar(design: HTMLCanvasElement, map: WrapMap, isTruck: boolean) {
   }
 
   if (isTruck) buildTruckBody(ctx, map)
-  else buildSedanBody(ctx, map)
+  else buildSedanBody(ctx, map, kind)
 
   return { group, geometries, materials, textures }
 }
@@ -528,6 +694,7 @@ export default function ThreeDPreview({ canvas, onClose, vehicleId }: Props) {
   const closeRef = useRef<HTMLButtonElement>(null)
   const map = mapForVehicle(vehicleId)
   const isTruck = vehicleId === 'cybertruck'
+  const kind = bodyKind(vehicleId)
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -555,7 +722,7 @@ export default function ThreeDPreview({ canvas, onClose, vehicleId }: Props) {
     renderer.outputColorSpace = THREE.SRGBColorSpace
     host.appendChild(renderer.domElement)
 
-    const car = buildCar(canvas, map, isTruck)
+    const car = buildCar(canvas, map, isTruck, kind)
     scene.add(car.group)
 
     // Frame the camera from the model's bounding sphere.
@@ -643,7 +810,7 @@ export default function ThreeDPreview({ canvas, onClose, vehicleId }: Props) {
       renderer.dispose()
       renderer.domElement.remove()
     }
-  }, [canvas, map, isTruck])
+  }, [canvas, map, isTruck, kind])
 
   return (
     <div

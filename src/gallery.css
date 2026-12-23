@@ -67,6 +67,10 @@
   flex: none;
 }
 
+.gallery-design-open img.design-thumb {
+  object-fit: cover;
+}
+
 .gallery-design-copy {
   min-width: 0;
   display: flex;

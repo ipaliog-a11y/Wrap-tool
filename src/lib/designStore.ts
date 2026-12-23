@@ -3,12 +3,13 @@
 // editor was showing. Legacy localStorage designs are copied in once; the old
 // keys stay until that copy succeeds.
 
-import { Layer } from './layers'
+import { compositeToCanvas, Layer, opacityOf } from './layers'
 
 export interface SavedPaintLayer {
   kind: 'paint'
   name: string
   visible: boolean
+  opacity?: number
   x: number
   y: number
   png: Blob
@@ -18,6 +19,7 @@ export interface SavedImageLayer {
   kind: 'image'
   name: string
   visible: boolean
+  opacity?: number
   x: number
   y: number
   scale: number
@@ -32,6 +34,7 @@ export interface SavedTextLayer {
   kind: 'text'
   name: string
   visible: boolean
+  opacity?: number
   x: number
   y: number
   text: string
@@ -48,6 +51,8 @@ export interface SavedDesign {
   vehicleName: string
   savedAt: number
   layers: SavedLayer[]
+  /** Small PNG of the saved composite. Older designs may not have one. */
+  thumbnail?: Blob
 }
 
 export interface DesignMeta {
@@ -55,6 +60,7 @@ export interface DesignMeta {
   vehicleId: string
   vehicleName: string
   savedAt: number
+  thumbnail?: Blob
 }
 
 const DB_NAME = 'wrap-studio'
@@ -158,6 +164,17 @@ async function deleteRecord(id: string): Promise<void> {
   }
 }
 
+const THUMB_SIZE = 160
+
+async function makeThumbnail(layers: Layer[], canvasSize = 1024): Promise<Blob> {
+  const full = compositeToCanvas(layers, canvasSize)
+  const thumb = document.createElement('canvas')
+  thumb.width = THUMB_SIZE
+  thumb.height = THUMB_SIZE
+  thumb.getContext('2d')!.drawImage(full, 0, 0, THUMB_SIZE, THUMB_SIZE)
+  return canvasToBlob(thumb)
+}
+
 function canvasToBlob(canvas: HTMLCanvasElement): Promise<Blob> {
   return new Promise((resolve, reject) => {
     canvas.toBlob(
@@ -204,6 +221,7 @@ async function serializeLayers(layers: Layer[]): Promise<SavedLayer[]> {
         kind: 'paint',
         name: layer.name,
         visible: layer.visible,
+        opacity: opacityOf(layer),
         x: layer.x,
         y: layer.y,
         png: await canvasToBlob(layer.canvas),
@@ -221,6 +239,7 @@ async function serializeLayers(layers: Layer[]): Promise<SavedLayer[]> {
         kind: 'image',
         name: layer.name,
         visible: layer.visible,
+        opacity: opacityOf(layer),
         x: layer.x,
         y: layer.y,
         scale: layer.scale,
@@ -233,6 +252,7 @@ async function serializeLayers(layers: Layer[]): Promise<SavedLayer[]> {
       kind: 'text',
       name: layer.name,
       visible: layer.visible,
+      opacity: opacityOf(layer),
       x: layer.x,
       y: layer.y,
       text: layer.text,
@@ -389,6 +409,7 @@ export async function listDesigns(): Promise<DesignMeta[]> {
         vehicleId: d.vehicleId,
         vehicleName: d.vehicleName || '',
         savedAt: d.savedAt,
+        ...(d.thumbnail ? { thumbnail: d.thumbnail } : {}),
       }))
       .sort((a, b) => b.savedAt - a.savedAt)
   } catch {
@@ -416,6 +437,7 @@ export async function getDesign(
         vehicleName: row.vehicleName,
         savedAt: row.savedAt,
         layers: row.layers,
+        ...(row.thumbnail ? { thumbnail: row.thumbnail } : {}),
       }
     } finally {
       db.close()
@@ -441,6 +463,7 @@ export async function saveDesign(
       vehicleName,
       savedAt: Date.now(),
       layers: await serializeLayers(layers),
+      thumbnail: await makeThumbnail(layers),
     }
     try {
       await putRecord(record)
@@ -524,6 +547,7 @@ export async function materializeDesign(
         id,
         name: sl.name,
         visible: sl.visible,
+        opacity: opacityOf(sl),
         x: sl.x,
         y: sl.y,
         canvas,
@@ -545,6 +569,7 @@ export async function materializeDesign(
           id,
           name: sl.name,
           visible: sl.visible,
+          opacity: opacityOf(sl),
           x: sl.x,
           y: sl.y,
           scale: sl.scale,
@@ -564,6 +589,7 @@ export async function materializeDesign(
       id,
       name: sl.name,
       visible: sl.visible,
+      opacity: opacityOf(sl),
       x: sl.x,
       y: sl.y,
       text: sl.text,

@@ -21,7 +21,12 @@ export interface LayerBase {
   /** Position of the layer's top-left corner, in document coordinates. */
   x: number
   y: number
+  /** 0 is invisible, 1 is fully opaque. Missing values render as 1. */
+  opacity?: number
 }
+
+export const opacityOf = (layer: { opacity?: number }) =>
+  typeof layer.opacity === 'number' ? Math.min(1, Math.max(0, layer.opacity)) : 1
 
 /** Raster target for brush/eraser/fill. Sized to the document, offset by x/y. */
 export interface PaintLayer extends LayerBase {
@@ -89,7 +94,7 @@ export function createPaintLayer(
   canvas.height = size
   // Deliberately left transparent: BASE_COLOR is painted underneath instead, so
   // the eraser can cut through to whatever is below.
-  return { kind: 'paint', id, name, visible: true, x: 0, y: 0, canvas }
+  return { kind: 'paint', id, name, visible: true, opacity: 1, x: 0, y: 0, canvas }
 }
 
 /** Scale and position that make an image cover the square without distortion. */
@@ -167,6 +172,63 @@ export function buildNonWrapMask(
   ctx.globalCompositeOperation = 'destination-out'
   ctx.drawImage(sample, 0, 0)
   return canvas
+}
+
+/** Dark template lines and outlines, without the white panel fill. */
+export function buildTemplateLines(
+  template: HTMLImageElement,
+  size: number,
+): HTMLCanvasElement {
+  const canvas = document.createElement('canvas')
+  canvas.width = size
+  canvas.height = size
+  const ctx = canvas.getContext('2d')!
+  const w = template.naturalWidth || template.width
+  const h = template.naturalHeight || template.height
+  const fit = containFit(w, h, size)
+  ctx.drawImage(template, fit.x, fit.y, w * fit.scale, h * fit.scale)
+  const pixels = ctx.getImageData(0, 0, size, size)
+  const data = pixels.data
+  for (let i = 0; i < data.length; i += 4) {
+    const line =
+      data[i + 3] > 40 &&
+      (data[i] < 200 || data[i + 1] < 200 || data[i + 2] < 200)
+    if (line) {
+      data[i] = 20
+      data[i + 1] = 22
+      data[i + 2] = 26
+      data[i + 3] = 220
+    } else {
+      data[i + 3] = 0
+    }
+  }
+  ctx.putImageData(pixels, 0, 0)
+  return canvas
+}
+
+/** Wrap-panel mask: 1 where the official template marks a paintable panel. */
+export function buildPanelMask(
+  template: HTMLImageElement,
+  size: number,
+): Uint8Array {
+  const canvas = document.createElement('canvas')
+  canvas.width = size
+  canvas.height = size
+  const ctx = canvas.getContext('2d')!
+  const w = template.naturalWidth || template.width
+  const h = template.naturalHeight || template.height
+  const fit = containFit(w, h, size)
+  ctx.drawImage(template, fit.x, fit.y, w * fit.scale, h * fit.scale)
+  const data = ctx.getImageData(0, 0, size, size).data
+  const mask = new Uint8Array(size * size)
+  for (let p = 0; p < mask.length; p++) {
+    const i = p * 4
+    mask[p] =
+      data[i + 3] > 200 && data[i] > 220 && data[i + 1] > 220 && data[i + 2] > 220
+        ? 1
+        : 0
+  }
+  return mask
 }
 
 export function layerBounds(
@@ -255,6 +317,7 @@ export function drawLayer(
 ): void {
   if (!layer.visible) return
   ctx.save()
+  ctx.globalAlpha = opacityOf(layer)
   const rot = rotationOf(layer)
   if (rot) {
     const c = layerCenter(layer, size)

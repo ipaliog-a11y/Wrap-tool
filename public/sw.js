@@ -1,6 +1,9 @@
 /* App-shell cache so Chrome treats Wrap Studio as installable.
-   Tesla template PNGs stay network-only (cross-origin). */
-const CACHE = 'wrap-studio-v1'
+   Tesla template and vehicle PNGs are cached after the first successful fetch,
+   so the overlay still works offline. */
+const CACHE = 'wrap-studio-v2'
+const TESLA_HOST = 'raw.githubusercontent.com'
+const TESLA_PREFIX = '/teslamotors/custom-wraps/'
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -18,10 +21,15 @@ self.addEventListener('activate', (event) => {
   self.clients.claim()
 })
 
+function isTeslaAsset(url) {
+  return url.hostname === TESLA_HOST && url.pathname.startsWith(TESLA_PREFIX)
+}
+
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return
   const url = new URL(event.request.url)
-  if (url.origin !== self.location.origin) return
+  const sameOrigin = url.origin === self.location.origin
+  if (!sameOrigin && !isTeslaAsset(url)) return
 
   event.respondWith(
     (async () => {

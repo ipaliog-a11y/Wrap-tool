@@ -32,6 +32,7 @@ export type IconName =
   | 'cube'
   | 'close'
   | 'menu'
+  | 'dropper'
 
 const PATHS: Record<IconName, ReactNode> = {
   brush: (
@@ -196,6 +197,13 @@ const PATHS: Record<IconName, ReactNode> = {
       <path d="M8 1.8 14 5v6l-6 3.2L2 11V5Z" />
       <path d="m2 5 6 3 6-3" />
       <path d="M8 8v6.2" />
+    </>
+  ),
+  dropper: (
+    <>
+      <path d="M10.2 2.4 13.6 5.8" />
+      <path d="M12.2 4.4 6.1 10.5 4.4 13.6 7.5 11.9 13.6 5.8Z" />
+      <path d="M3.2 13.2h3.2" />
     </>
   ),
   close: <path d="m4.2 4.2 7.6 7.6M11.8 4.2l-7.6 7.6" />,

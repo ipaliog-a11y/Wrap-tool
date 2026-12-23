@@ -36,6 +36,7 @@ function onVehicleImgError(e: { target: EventTarget | null }) {
 export default function VehiclePicker({ vehicles, onSelect, onOpenDesign }: Props) {
   const [designs, setDesigns] = useState<DesignMeta[]>([])
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
+  const [thumbs, setThumbs] = useState<Record<string, string>>({})
 
   const refreshDesigns = () => {
     void listDesigns()
@@ -46,6 +47,18 @@ export default function VehiclePicker({ vehicles, onSelect, onOpenDesign }: Prop
   useEffect(() => {
     refreshDesigns()
   }, [])
+
+  useEffect(() => {
+    const next: Record<string, string> = {}
+    for (const meta of designs) {
+      if (!meta.thumbnail) continue
+      next[designKey(meta)] = URL.createObjectURL(meta.thumbnail)
+    }
+    setThumbs(next)
+    return () => {
+      for (const url of Object.values(next)) URL.revokeObjectURL(url)
+    }
+  }, [designs])
 
   const openDesign = (meta: DesignMeta) => {
     const vehicle = vehicles.find((v) => v.id === meta.vehicleId)
@@ -75,6 +88,7 @@ export default function VehiclePicker({ vehicles, onSelect, onOpenDesign }: Prop
               ? vehicleLabel(vehicle)
               : meta.vehicleName || meta.vehicleId
             const confirming = confirmDelete === key
+            const thumb = thumbs[key]
             return (
               <li key={key} className="gallery-design">
                 <button
@@ -83,9 +97,10 @@ export default function VehiclePicker({ vehicles, onSelect, onOpenDesign }: Prop
                   onClick={() => openDesign(meta)}
                   disabled={!vehicle}
                 >
-                  {vehicle && (
+                  {(thumb || vehicle) && (
                     <img
-                      src={vehicleImage(vehicle)}
+                      className={thumb ? 'design-thumb' : undefined}
+                      src={thumb || (vehicle ? vehicleImage(vehicle) : '')}
                       alt=""
                       loading="lazy"
                       onError={onVehicleImgError}
