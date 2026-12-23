@@ -1,28 +1,35 @@
-// Design persistence in localStorage. One key per vehicle, holding a small
-// index plus one entry per wrap name. Everything is wrapped in try/catch:
-// storage may be unavailable (private mode, sandboxed embeds) or full, and a
-// failed save must never break the editor.
+// Design persistence in IndexedDB. Paint is stored as a full-size PNG blob and
+// imported photos as image blobs, so a reload restores the same pixels the
+// editor was showing. Legacy localStorage designs are copied in once; the old
+// keys stay until that copy succeeds.
 
 import { Layer } from './layers'
 
 export interface SavedPaintLayer {
+  kind: 'paint'
   name: string
   visible: boolean
   x: number
   y: number
-  png: string
+  png: Blob
 }
+
 export interface SavedImageLayer {
+  kind: 'image'
   name: string
   visible: boolean
   x: number
   y: number
   scale: number
   rotation: number
-  /** Data URL, so the image survives a page reload. */
-  url: string
+  /** Photo bytes. Absent when the layer is a remote template URL. */
+  blob?: Blob
+  /** HTTPS template URL. Photos are never stored as blob: URLs. */
+  url?: string
 }
+
 export interface SavedTextLayer {
+  kind: 'text'
   name: string
   visible: boolean
   x: number
@@ -32,10 +39,13 @@ export interface SavedTextLayer {
   fontSize: number
   rotation: number
 }
+
 export type SavedLayer = SavedPaintLayer | SavedImageLayer | SavedTextLayer
 
 export interface SavedDesign {
   name: string
+  vehicleId: string
+  vehicleName: string
   savedAt: number
   layers: SavedLayer[]
 }
@@ -47,18 +57,19 @@ export interface DesignMeta {
   savedAt: number
 }
 
-const INDEX_KEY = 'wrap-studio:designs'
+const DB_NAME = 'wrap-studio'
+const DB_VERSION = 1
+const STORE = 'designs'
 const MAX_DESIGNS = 24
-const MAX_PNG_PX = 512
+const MIGRATED_KEY = 'wrap-studio:idb-migrated'
+const LEGACY_KEY_RE = /^wrap-studio:design:.+:[A-Za-z0-9_\- ]+$/
 
-const KEY_RE = /^wrap-studio:design:.+:[A-Za-z0-9_\- ]+$/
-const sanitizeName = (name: string) =>
+export const sanitizeDesignName = (name: string) =>
   name.replace(/[^A-Za-z0-9_\- ]/g, '_').slice(0, 30).trim() || 'design'
 
 export const designKey = (vehicleId: string, name: string) =>
-  `wrap-studio:design:${vehicleId}:${sanitizeName(name)}`
+  `${vehicleId}::${sanitizeDesignName(name)}`
 
-/** QuotaExceededError surfaces with different names/messages per engine. */
 function isQuotaError(e: unknown): boolean {
   return (
     e instanceof DOMException &&
@@ -69,249 +80,497 @@ function isQuotaError(e: unknown): boolean {
   )
 }
 
-function readIndex(): DesignMeta[] {
-  try {
-    const raw = localStorage.getItem(INDEX_KEY)
-    if (!raw) return []
-    const arr = JSON.parse(raw)
-    if (!Array.isArray(arr)) return []
-    return arr.filter(
-      (m): m is DesignMeta =>
-        !!m &&
-        typeof m.name === 'string' &&
-        typeof m.vehicleId === 'string' &&
-        typeof m.savedAt === 'number',
-    )
-  } catch {
-    return []
-  }
+function openDb(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    if (typeof indexedDB === 'undefined') {
+      reject(new Error('IndexedDB unavailable'))
+      return
+    }
+    const req = indexedDB.open(DB_NAME, DB_VERSION)
+    req.onupgradeneeded = () => {
+      const db = req.result
+      if (!db.objectStoreNames.contains(STORE)) {
+        db.createObjectStore(STORE, { keyPath: 'id' })
+      }
+    }
+    req.onsuccess = () => resolve(req.result)
+    req.onerror = () => reject(req.error ?? new Error('IndexedDB open failed'))
+  })
 }
 
-function writeIndex(list: DesignMeta[]): void {
-  try {
-    localStorage.setItem(INDEX_KEY, JSON.stringify(list))
-  } catch (e) {
-    if (!isQuotaError(e)) return
-    // Index JSON is tiny. If it still will not fit, storage is unusable —
-    // do not wipe design payloads just to write the index.
-    try {
-      localStorage.removeItem(INDEX_KEY)
-      localStorage.setItem(INDEX_KEY, JSON.stringify(list))
-    } catch {
-      // ignore
-    }
-  }
+function idbReq<T>(req: IDBRequest<T>): Promise<T> {
+  return new Promise((resolve, reject) => {
+    req.onsuccess = () => resolve(req.result)
+    req.onerror = () => reject(req.error ?? new Error('IndexedDB request failed'))
+  })
 }
 
-function dropOldestDesigns(keep: number, except?: { vehicleId: string; name: string }): void {
-  const list = readIndex()
-    .filter((m) => !(except && m.name === except.name && m.vehicleId === except.vehicleId))
-    .sort((a, b) => a.savedAt - b.savedAt)
-  while (list.length > keep) {
-    const m = list.shift()
-    if (!m) break
-    try {
-      localStorage.removeItem(designKey(m.vehicleId, m.name))
-    } catch {
-      // ignore
-    }
-  }
+function txDone(tx: IDBTransaction): Promise<void> {
+  return new Promise((resolve, reject) => {
+    tx.oncomplete = () => resolve()
+    tx.onerror = () => reject(tx.error ?? new Error('IndexedDB transaction failed'))
+    tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'))
+  })
 }
 
-export function listDesigns(): DesignMeta[] {
-  const wanted = new Set<string>()
+interface DesignRecord extends SavedDesign {
+  id: string
+}
+
+async function readAll(): Promise<DesignRecord[]> {
+  const db = await openDb()
   try {
-    for (let i = 0; i < localStorage.length; i++) {
-      const key = localStorage.key(i)
-      if (key && KEY_RE.test(key)) wanted.add(key)
-    }
-  } catch {
-    return []
-  }
-  const metas: DesignMeta[] = []
-  for (const key of wanted) {
-    let m: DesignMeta | null = null
-    try {
-      const d = JSON.parse(localStorage.getItem(key) ?? 'null')
-      if (
+    const tx = db.transaction(STORE, 'readonly')
+    const rows = await idbReq(tx.objectStore(STORE).getAll())
+    await txDone(tx)
+    return (rows as DesignRecord[]).filter(
+      (d) =>
         d &&
         typeof d.name === 'string' &&
+        typeof d.vehicleId === 'string' &&
         typeof d.savedAt === 'number' &&
-        Array.isArray(d.layers)
-      ) {
-        const idx = key.lastIndexOf(':')
-        m = {
-          name: d.name,
-          vehicleId: key.slice('wrap-studio:design:'.length, idx),
-          vehicleName:
-            typeof d.vehicleName === 'string' ? d.vehicleName : '',
-          savedAt: d.savedAt,
-        }
-      }
-    } catch {
-      // Corrupt entry; skipped, and cleaned up below.
-      try {
-        localStorage.removeItem(key)
-      } catch {
-        // ignore
-      }
-      continue
-    }
-    if (m) metas.push(m)
+        Array.isArray(d.layers),
+    )
+  } finally {
+    db.close()
   }
-  // Drop index rows whose design key is gone.
-  const kept = readIndex().filter((m) =>
-    wanted.has(designKey(m.vehicleId, m.name)),
-  )
-  writeIndex(kept)
-  return metas.sort((a, b) => b.savedAt - a.savedAt)
 }
 
-export function getDesign(
-  vehicleId: string,
-  name: string,
-): SavedDesign | null {
+async function putRecord(record: DesignRecord): Promise<void> {
+  const db = await openDb()
   try {
-    const d = JSON.parse(localStorage.getItem(designKey(vehicleId, name)) ?? 'null')
-    if (
-      d &&
-      typeof d.name === 'string' &&
-      typeof d.savedAt === 'number' &&
-      Array.isArray(d.layers)
+    const tx = db.transaction(STORE, 'readwrite')
+    tx.objectStore(STORE).put(record)
+    await txDone(tx)
+  } finally {
+    db.close()
+  }
+}
+
+async function deleteRecord(id: string): Promise<void> {
+  const db = await openDb()
+  try {
+    const tx = db.transaction(STORE, 'readwrite')
+    tx.objectStore(STORE).delete(id)
+    await txDone(tx)
+  } finally {
+    db.close()
+  }
+}
+
+function canvasToBlob(canvas: HTMLCanvasElement): Promise<Blob> {
+  return new Promise((resolve, reject) => {
+    canvas.toBlob(
+      (blob) => (blob ? resolve(blob) : reject(new Error('png encode failed'))),
+      'image/png',
     )
-      return d as SavedDesign
+  })
+}
+
+function loadImage(url: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image()
+    if (/^https?:/i.test(url)) img.crossOrigin = 'anonymous'
+    img.onload = () => resolve(img)
+    img.onerror = () => reject(new Error('image load failed'))
+    img.src = url
+  })
+}
+
+async function blobFromUrl(url: string): Promise<Blob | null> {
+  try {
+    const res = await fetch(url)
+    if (!res.ok) return null
+    return await res.blob()
   } catch {
-    // ignore
+    return null
+  }
+}
+
+async function imageToBlob(img: HTMLImageElement): Promise<Blob> {
+  const canvas = document.createElement('canvas')
+  canvas.width = img.naturalWidth || img.width
+  canvas.height = img.naturalHeight || img.height
+  const ctx = canvas.getContext('2d')!
+  ctx.drawImage(img, 0, 0)
+  return canvasToBlob(canvas)
+}
+
+async function serializeLayers(layers: Layer[]): Promise<SavedLayer[]> {
+  const out: SavedLayer[] = []
+  for (const layer of layers) {
+    if (layer.kind === 'paint') {
+      out.push({
+        kind: 'paint',
+        name: layer.name,
+        visible: layer.visible,
+        x: layer.x,
+        y: layer.y,
+        png: await canvasToBlob(layer.canvas),
+      })
+      continue
+    }
+    if (layer.kind === 'image') {
+      const src = layer.source.src
+      const remote = /^https?:/i.test(src)
+      let blob: Blob | undefined
+      if (!remote) {
+        blob = (await blobFromUrl(src)) ?? (await imageToBlob(layer.source))
+      }
+      out.push({
+        kind: 'image',
+        name: layer.name,
+        visible: layer.visible,
+        x: layer.x,
+        y: layer.y,
+        scale: layer.scale,
+        rotation: layer.rotation,
+        ...(blob ? { blob } : { url: src }),
+      })
+      continue
+    }
+    out.push({
+      kind: 'text',
+      name: layer.name,
+      visible: layer.visible,
+      x: layer.x,
+      y: layer.y,
+      text: layer.text,
+      color: layer.color,
+      fontSize: layer.fontSize,
+      rotation: layer.rotation,
+    })
+  }
+  return out
+}
+
+interface LegacyLayer {
+  name?: string
+  visible?: boolean
+  x?: number
+  y?: number
+  png?: string
+  url?: string
+  scale?: number
+  rotation?: number
+  text?: string
+  color?: string
+  fontSize?: number
+}
+
+async function legacyLayer(sl: LegacyLayer): Promise<SavedLayer | null> {
+  const name = typeof sl.name === 'string' ? sl.name : 'Layer'
+  const visible = sl.visible !== false
+  const x = typeof sl.x === 'number' ? sl.x : 0
+  const y = typeof sl.y === 'number' ? sl.y : 0
+  if (typeof sl.png === 'string') {
+    const blob = sl.png ? await blobFromUrl(sl.png) : null
+    if (!blob) return null
+    return { kind: 'paint', name, visible, x, y, png: blob }
+  }
+  if (typeof sl.url === 'string') {
+    const remote = /^https?:/i.test(sl.url)
+    if (remote) {
+      return {
+        kind: 'image',
+        name,
+        visible,
+        x,
+        y,
+        scale: typeof sl.scale === 'number' ? sl.scale : 1,
+        rotation: typeof sl.rotation === 'number' ? sl.rotation : 0,
+        url: sl.url,
+      }
+    }
+    const blob = await blobFromUrl(sl.url)
+    if (!blob) return null
+    return {
+      kind: 'image',
+      name,
+      visible,
+      x,
+      y,
+      scale: typeof sl.scale === 'number' ? sl.scale : 1,
+      rotation: typeof sl.rotation === 'number' ? sl.rotation : 0,
+      blob,
+    }
+  }
+  if (typeof sl.text === 'string') {
+    return {
+      kind: 'text',
+      name,
+      visible,
+      x,
+      y,
+      text: sl.text,
+      color: typeof sl.color === 'string' ? sl.color : '#111111',
+      fontSize: typeof sl.fontSize === 'number' ? sl.fontSize : 48,
+      rotation: typeof sl.rotation === 'number' ? sl.rotation : 0,
+    }
   }
   return null
 }
 
-/**
- * Encode a paint layer as a data URL, downscaling first if it is bigger than
- * maxPx on a side. Synchronous: reads the layer canvas directly, no image
- * decode involved.
- */
-function encodePng(src: HTMLCanvasElement, maxPx: number): string {
+async function migrateLegacy(): Promise<void> {
   try {
-    const maxSide = Math.max(src.width, src.height)
-    if (maxSide <= maxPx) return src.toDataURL('image/png')
-    const scale = maxPx / maxSide
-    const c = document.createElement('canvas')
-    c.width = Math.max(1, Math.round(src.width * scale))
-    c.height = Math.max(1, Math.round(src.height * scale))
-    const ctx = c.getContext('2d')!
-    ctx.imageSmoothingEnabled = true
-    ctx.drawImage(src, 0, 0, c.width, c.height)
-    return c.toDataURL('image/png')
+    if (localStorage.getItem(MIGRATED_KEY) === '1') return
   } catch {
-    try {
-      return src.toDataURL('image/png')
-    } catch {
-      return ''
+    return
+  }
+  const keys: string[] = []
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i)
+      if (key && LEGACY_KEY_RE.test(key)) keys.push(key)
     }
+  } catch {
+    return
+  }
+  let copied = true
+  for (const key of keys) {
+    try {
+      const raw = JSON.parse(localStorage.getItem(key) ?? 'null')
+      if (!raw || typeof raw.name !== 'string' || !Array.isArray(raw.layers)) continue
+      const idx = key.lastIndexOf(':')
+      const vehicleId = key.slice('wrap-studio:design:'.length, idx)
+      const layers: SavedLayer[] = []
+      for (const sl of raw.layers as LegacyLayer[]) {
+        const converted = await legacyLayer(sl)
+        if (converted) layers.push(converted)
+      }
+      const record: DesignRecord = {
+        id: designKey(vehicleId, raw.name),
+        name: raw.name,
+        vehicleId,
+        vehicleName: typeof raw.vehicleName === 'string' ? raw.vehicleName : '',
+        savedAt: typeof raw.savedAt === 'number' ? raw.savedAt : Date.now(),
+        layers,
+      }
+      await putRecord(record)
+    } catch {
+      copied = false
+    }
+  }
+  if (!copied) return
+  try {
+    localStorage.setItem(MIGRATED_KEY, '1')
+  } catch {
+    // Migration can run again next time; legacy keys are still present.
   }
 }
 
-function serializeLayers(layers: Layer[], maxPngPx: number): SavedLayer[] {
-  return layers.map((l): SavedLayer => {
-    if (l.kind === 'paint') {
-      return {
-        name: l.name,
-        visible: l.visible,
-        x: l.x,
-        y: l.y,
-        png: encodePng(l.canvas, maxPngPx),
-      }
-    }
-    if (l.kind === 'image') {
-      return {
-        name: l.name,
-        visible: l.visible,
-        x: l.x,
-        y: l.y,
-        scale: l.scale,
-        rotation: l.rotation,
-        url: l.source.src,
-      }
-    }
-    return {
-      name: l.name,
-      visible: l.visible,
-      x: l.x,
-      y: l.y,
-      text: l.text,
-      color: l.color,
-      fontSize: l.fontSize,
-      rotation: l.rotation,
-    }
-  })
+let migratePromise: Promise<void> | null = null
+function ensureMigrated(): Promise<void> {
+  if (!migratePromise) migratePromise = migrateLegacy().catch(() => undefined)
+  return migratePromise
 }
 
-/**
- * Persists the design. Returns true on success; false when the write failed
- * (quota or otherwise), after the caller-visible warning state is set by the
- * caller via `onQuota`.
- */
-export function saveDesign(
+async function enforceCap(keepId: string): Promise<void> {
+  const rows = await readAll()
+  if (rows.length <= MAX_DESIGNS) return
+  const ordered = rows
+    .filter((r) => r.id !== keepId)
+    .sort((a, b) => a.savedAt - b.savedAt)
+  let extra = rows.length - MAX_DESIGNS
+  for (const row of ordered) {
+    if (extra <= 0) break
+    await deleteRecord(row.id)
+    extra--
+  }
+}
+
+export async function listDesigns(): Promise<DesignMeta[]> {
+  try {
+    await ensureMigrated()
+    const rows = await readAll()
+    return rows
+      .map((d) => ({
+        name: d.name,
+        vehicleId: d.vehicleId,
+        vehicleName: d.vehicleName || '',
+        savedAt: d.savedAt,
+      }))
+      .sort((a, b) => b.savedAt - a.savedAt)
+  } catch {
+    return []
+  }
+}
+
+export async function getDesign(
+  vehicleId: string,
+  name: string,
+): Promise<SavedDesign | null> {
+  try {
+    await ensureMigrated()
+    const db = await openDb()
+    try {
+      const tx = db.transaction(STORE, 'readonly')
+      const row = (await idbReq(
+        tx.objectStore(STORE).get(designKey(vehicleId, name)),
+      )) as DesignRecord | undefined
+      await txDone(tx)
+      if (!row) return null
+      return {
+        name: row.name,
+        vehicleId: row.vehicleId,
+        vehicleName: row.vehicleName,
+        savedAt: row.savedAt,
+        layers: row.layers,
+      }
+    } finally {
+      db.close()
+    }
+  } catch {
+    return null
+  }
+}
+
+export async function saveDesign(
   vehicleId: string,
   vehicleName: string,
   name: string,
   layers: Layer[],
   onQuota?: () => void,
-): boolean {
-  let maxPngPx = MAX_PNG_PX
-  for (let attempt = 0; attempt < 3; attempt++) {
-    const design: SavedDesign = {
+): Promise<boolean> {
+  try {
+    await ensureMigrated()
+    const record: DesignRecord = {
+      id: designKey(vehicleId, name),
       name,
-      savedAt: Date.now(),
-      layers: serializeLayers(layers, maxPngPx),
-    }
-    const payload = JSON.stringify({
-      ...design,
       vehicleId,
       vehicleName,
-    })
-    const key = designKey(vehicleId, name)
+      savedAt: Date.now(),
+      layers: await serializeLayers(layers),
+    }
     try {
-      localStorage.setItem(key, payload)
-      const meta: DesignMeta = { name, vehicleId, vehicleName, savedAt: design.savedAt }
-      const list = [
-        meta,
-        ...readIndex().filter((m) => !(m.name === name && m.vehicleId === vehicleId)),
-      ].sort((a, b) => b.savedAt - a.savedAt)
-      // Beyond the cap, drop the oldest designs (keys included), not just
-      // their index rows - listDesigns scans the keys, so both must go.
-      for (const m of list.slice(MAX_DESIGNS)) {
-        try {
-          localStorage.removeItem(designKey(m.vehicleId, m.name))
-        } catch {
-          // ignore
-        }
-      }
-      writeIndex(list.slice(0, MAX_DESIGNS))
-      return true
+      await putRecord(record)
     } catch (e) {
       if (!isQuotaError(e)) {
         onQuota?.()
         return false
       }
       onQuota?.()
-      maxPngPx = Math.max(128, Math.floor(maxPngPx / 2))
-      dropOldestDesigns(MAX_DESIGNS - 1, { vehicleId, name })
+      await enforceCap(record.id)
+      // Drop one extra oldest design, then retry once.
+      const rows = (await readAll())
+        .filter((r) => r.id !== record.id)
+        .sort((a, b) => a.savedAt - b.savedAt)
+      if (rows[0]) await deleteRecord(rows[0].id)
+      await putRecord(record)
     }
+    await enforceCap(record.id)
+    return true
+  } catch (e) {
+    if (isQuotaError(e)) onQuota?.()
+    else onQuota?.()
+    return false
   }
-  return false
 }
 
-export function deleteDesign(vehicleId: string, name: string): void {
+export async function deleteDesign(vehicleId: string, name: string): Promise<void> {
   try {
-    localStorage.removeItem(designKey(vehicleId, name))
+    await ensureMigrated()
+    await deleteRecord(designKey(vehicleId, name))
   } catch {
     // ignore
   }
-  writeIndex(
-    readIndex().filter(
-      (m) => !(m.name === name && m.vehicleId === vehicleId),
-    ),
-  )
+  // Drop the matching legacy copy so a later migration cannot revive it.
+  try {
+    localStorage.removeItem(
+      `wrap-studio:design:${vehicleId}:${sanitizeDesignName(name)}`,
+    )
+  } catch {
+    // ignore
+  }
+}
+
+const CANVAS_SIZE = 1024
+
+export interface MaterializedDesign {
+  layers: Layer[]
+  objectUrls: string[]
+}
+
+/**
+ * Decode a stored design into live layers. Object URLs created here must be
+ * revoked by the caller when the design is replaced.
+ */
+export async function materializeDesign(
+  design: SavedDesign,
+  canvasSize = CANVAS_SIZE,
+): Promise<MaterializedDesign> {
+  const layers: Layer[] = []
+  const objectUrls: string[] = []
+  let nextId = 1
+  for (const sl of design.layers) {
+    if (sl.kind === 'paint') {
+      const id = nextId++
+      const canvas = document.createElement('canvas')
+      canvas.width = canvasSize
+      canvas.height = canvasSize
+      const url = URL.createObjectURL(sl.png)
+      objectUrls.push(url)
+      try {
+        const img = await loadImage(url)
+        const ctx = canvas.getContext('2d')!
+        ctx.imageSmoothingEnabled = img.width !== canvasSize || img.height !== canvasSize
+        // Snapshot of the paint bitmap, not document space.
+        ctx.drawImage(img, 0, 0, canvasSize, canvasSize)
+      } catch {
+        // Empty paint layer rather than aborting the whole restore.
+      }
+      layers.push({
+        kind: 'paint',
+        id,
+        name: sl.name,
+        visible: sl.visible,
+        x: sl.x,
+        y: sl.y,
+        canvas,
+      })
+      continue
+    }
+    if (sl.kind === 'image') {
+      const id = nextId++
+      let url = sl.url ?? ''
+      if (sl.blob) {
+        url = URL.createObjectURL(sl.blob)
+        objectUrls.push(url)
+      }
+      if (!url) continue
+      try {
+        const source = await loadImage(url)
+        layers.push({
+          kind: 'image',
+          id,
+          name: sl.name,
+          visible: sl.visible,
+          x: sl.x,
+          y: sl.y,
+          scale: sl.scale,
+          rotation: sl.rotation,
+          source,
+          naturalW: source.naturalWidth || source.width,
+          naturalH: source.naturalHeight || source.height,
+        })
+      } catch {
+        // Unreadable image layers are dropped.
+      }
+      continue
+    }
+    const id = nextId++
+    layers.push({
+      kind: 'text',
+      id,
+      name: sl.name,
+      visible: sl.visible,
+      x: sl.x,
+      y: sl.y,
+      text: sl.text,
+      color: sl.color,
+      fontSize: sl.fontSize,
+      rotation: sl.rotation,
+    })
+  }
+  return { layers, objectUrls }
 }

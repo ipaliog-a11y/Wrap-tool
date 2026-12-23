@@ -42,11 +42,11 @@ A canvas-based editor laid over your vehicle's official `template.png`:
 - **Grid guides** toggle for alignment
 - **Undo / Redo** — up to 30 steps covering every edit, capped at 64 MB of history
 - **Zoom / Pan** for detail work; panning is clamped so the artwork can't be lost off-screen
-- **Autosave** — named designs persist in the browser (localStorage)
+- **Autosave** — after the first Save, edits including brush strokes persist in the browser (IndexedDB). Paint is stored at full document size, and imported photos are stored as image data rather than temporary blob URLs.
 
 ### Validation & export
 - **Live validation** against Tesla's exact requirements: PNG format, square 512×512–1024×1024 px, ≤ 1 MB, and filename rules (letters/numbers/spaces/`-`/`_`, ≤ 30 chars, auto-sanitized)
-- **Always under 1 MB** — export automatically tries 1024² PNG → 512² PNG → 512² JPEG at decreasing quality until the file fits Tesla's 1 MB cap, and reports the final size/format (e.g. `512x512 PNG (640 KB)`)
+- **PNG export** — export tries a 1024² PNG, then a 512² PNG, to meet Tesla's 1 MB cap. JPEG is not offered, because the Paint Shop requires PNG. If even the 512² PNG is over 1 MB, the file is still PNG and the export check reports that it is over the limit.
 - **Export PNG** — one square PNG per wrap, which is what every vehicle template in the official repo expects
 - **3D preview** — spin the design on a simplified car before you export
 - **Check an existing PNG** — validate a wrap you made in another tool (Photoshop, Figma, etc.)
@@ -73,6 +73,7 @@ Open http://localhost:5173 in your browser.
 
 ```bash
 npm run typecheck  # tsc --noEmit
+npm test           # unit tests for validation, history, and design keys
 npm run build      # typecheck, then output to dist/
 npm run preview    # preview the production build
 ```
@@ -103,8 +104,8 @@ You can have up to 10 wraps from the mobile app and up to 10 from a USB drive.
 | **Opacity** | White is painted beneath every composite rather than living in a layer, so erasing reveals white instead of transparency and the export can never carry alpha |
 | **History** | Image and text layers are immutable and stored by reference; paint pixels are shared between entries until a paint operation changes them, so move/resize/reorder entries are effectively free |
 | **Cover-fit** | Importing a photo scales by `max(size/imgW, size/imgH)` and centers, so artwork fills the square with no distortion. The template uses `min(...)` instead — it must stay whole, and the Cybertruck template is 1024×768 rather than square |
-| **Non-wrap mask** | Templates are RGBA with the wrap panels as opaque white and everything else transparent. `buildNonWrapMask` punches the template out of a full-square scrim, leaving only the non-wrap area shaded |
-| **Compression** | `exportUnder1MB` re-encodes the canvas at progressively smaller size/quality (PNG → 512² PNG → JPEG q0.92…0.35) until the blob is ≤ 1 MB |
+| **Non-wrap mask** | Wrap panels are opaque near-white. `buildNonWrapMask` punches only those pixels out of a full-square scrim, so dark grid lines and outlines stay shaded |
+| **Compression** | `exportUnder1MB` writes a PNG at the document size, then a 512² PNG if needed to meet the 1 MB cap |
 | **Export** | `canvas.toBlob`, flattened onto white so the wrap never carries alpha |
 | **Validation** | Client-side checks mirror Tesla's README (format, dimensions, size, filename) |
 
@@ -115,7 +116,7 @@ You can have up to 10 wraps from the mobile app and up to 10 from a USB drive.
 - **React 18** + **TypeScript** + **Vite**
 - **HTML5 Canvas** for the editor (no drawing library)
 - **three.js** for the 3D preview
-- No backend — fully client-side; designs persist in localStorage
+- No backend — fully client-side; designs persist in IndexedDB
 
 ## Project structure
 
@@ -133,7 +134,8 @@ You can have up to 10 wraps from the mobile app and up to 10 from a USB drive.
     ├── lib/
     │   ├── layers.ts            # layer model, compositing, bounds, hit testing
     │   ├── useWrapDocument.ts   # layers + selection + undo history + export
-    │   ├── designStore.ts       # localStorage persistence
+    │   ├── designStore.ts       # IndexedDB persistence
+    │   ├── wrapMaps.ts          # measured 3D preview panel maps
     │   ├── paintStyle.ts        # solid / gradient / pattern brushes
     │   └── validate.ts          # validation + exportUnder1MB compression
     └── components/
@@ -152,5 +154,5 @@ You can have up to 10 wraps from the mobile app and up to 10 from a USB drive.
 
 - This is an **unofficial fan tool** and is not affiliated with or endorsed by Tesla, Inc.
 - Wraps personalize only the **3D vehicle visualization** in the Paint Shop — they do not change your car's physical appearance.
-- PNG is the required format for the Paint Shop. JPEG export is offered only as a last-resort fallback to meet the 1 MB limit; where possible, keep artwork simple enough that a 1024² or 512² PNG stays under 1 MB.
+- PNG is the required format for the Paint Shop. Export stays PNG even when the artwork has to drop to 512² to meet the 1 MB limit.
 - "Tesla", "Model 3", "Model Y", "Model S", "Model X", and "Cybertruck" are trademarks of Tesla, Inc.

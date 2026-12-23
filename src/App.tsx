@@ -46,16 +46,31 @@ function InstallButton() {
 
 export default function App() {
   const [vehicle, setVehicle] = useState<Vehicle | null>(null)
+  const [openDesignName, setOpenDesignName] = useState<string | null>(null)
   return (
     <div className="app">
       <header className="app-header">
-        <button className="brand" onClick={() => setVehicle(null)}>
+        <button
+          className="brand"
+          onClick={() => {
+            setOpenDesignName(null)
+            setVehicle(null)
+          }}
+        >
           <span className="brand-mark">T</span><span className="brand-name">Wrap Studio</span>
         </button>
         {vehicle && (
           <div className="header-vehicle">
             {vehicle.name}{vehicle.variant ? ' — ' + vehicle.variant : ''}
-            <button className="link" onClick={() => setVehicle(null)}>change</button>
+            <button
+              className="link"
+              onClick={() => {
+                setOpenDesignName(null)
+                setVehicle(null)
+              }}
+            >
+              change
+            </button>
           </div>
         )}
         <div className="header-actions">
@@ -63,7 +78,25 @@ export default function App() {
         </div>
       </header>
       <main>
-        {vehicle ? <Studio vehicle={vehicle} /> : <VehiclePicker vehicles={VEHICLES} onSelect={setVehicle} />}
+        {vehicle ? (
+          <Studio
+            key={vehicle.id}
+            vehicle={vehicle}
+            openDesignName={openDesignName}
+            onSwitchVehicle={(next, designName) => {
+              setOpenDesignName(designName)
+              setVehicle(next)
+            }}
+          />
+        ) : (
+          <VehiclePicker
+            vehicles={VEHICLES}
+            onSelect={(next) => {
+              setOpenDesignName(null)
+              setVehicle(next)
+            }}
+          />
+        )}
       </main>
     </div>
   )

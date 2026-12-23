@@ -111,6 +111,7 @@ export default function WrapCanvas({ vehicle, doc }: Props) {
   const [textValue, setTextValue] = useState('')
   const [notice, setNotice] = useState('')
   const [iconsOpen, setIconsOpen] = useState(false)
+  const [confirmClear, setConfirmClear] = useState(false)
 
   const drawing = useRef(false)
   const panning = useRef(false)
@@ -533,6 +534,13 @@ export default function WrapCanvas({ vehicle, doc }: Props) {
       drawSegment(p, { x: p.x + 0.01, y: p.y }, tool === 'eraser')
       render()
     } else if (tool === 'fill') {
+      const hit = hitTest(doc.layers, p, canvasSize)
+      if (hit && hit.kind !== 'paint') {
+        setNotice(
+          'Fill paints the Paint layer. Hide or move the image or text above it, then fill again.',
+        )
+        return
+      }
       doc.snapshot()
       floodFill(p.x, p.y)
       render()
@@ -670,6 +678,48 @@ export default function WrapCanvas({ vehicle, doc }: Props) {
 
   const swatchUrl = useMemo(() => swatchDataUrl(paintStyle), [paintStyle])
 
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null
+      const typing =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      if (typing) return
+      const mod = e.metaKey || e.ctrlKey
+      if (mod && e.key.toLowerCase() === 'z') {
+        e.preventDefault()
+        if (e.shiftKey) doc.redo()
+        else doc.undo()
+        return
+      }
+      if (mod && e.key.toLowerCase() === 'y') {
+        e.preventDefault()
+        doc.redo()
+        return
+      }
+      if (mod || e.altKey) return
+      const key = e.key.toLowerCase()
+      const next: Record<string, Tool> = {
+        b: 'brush',
+        e: 'eraser',
+        g: 'fill',
+        t: 'text',
+        v: 'move',
+        h: 'pan',
+      }
+      const toolKey = next[key]
+      if (!toolKey) return
+      if (toolKey === 'pan' && zoom <= 1) return
+      e.preventDefault()
+      setTool(toolKey)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [doc, zoom])
+
   // Size as a share of the wrap, which reads the same for images and text.
   const sizePct = selectedBounds ? (selectedBounds.w / canvasSize) * 100 : 100
   const rotationDeg = selected
@@ -806,7 +856,7 @@ export default function WrapCanvas({ vehicle, doc }: Props) {
               ))}
             </select>
           )}
-          {paintStyle.kind !== 'solid' && (
+          {paintStyle.kind === 'gradient' && (
             <label className="slider-label" title="Gradient angle">
               Angle
               <input
@@ -939,9 +989,19 @@ export default function WrapCanvas({ vehicle, doc }: Props) {
               }}
             />
           </label>
-          <button className="tool danger" onClick={doc.clearAll}>
+          <button
+            className="tool danger"
+            onClick={() => {
+              if (!confirmClear) {
+                setConfirmClear(true)
+                return
+              }
+              setConfirmClear(false)
+              doc.clearAll()
+            }}
+          >
             <Icon name="trash" />
-            Clear
+            {confirmClear ? 'Confirm clear?' : 'Clear'}
           </button>
         </div>
       </div>
@@ -962,7 +1022,7 @@ export default function WrapCanvas({ vehicle, doc }: Props) {
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
-          onPointerLeave={onPointerUp}
+          onPointerCancel={onPointerUp}
         />
         {templateStatus === 'loading' && (
           <div className="canvas-loading">Loading template...</div>

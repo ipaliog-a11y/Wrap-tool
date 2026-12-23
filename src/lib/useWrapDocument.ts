@@ -106,6 +106,8 @@ export interface WrapDocument {
   contentTick: number
   /** Cheap pixel-write notification, used to schedule design autosaves. */
   notePaint(): void
+  /** Increments on every paint, erase, or fill so autosave can see pixel edits. */
+  paintRevision: number
   exportCanvas(): HTMLCanvasElement
 }
 
@@ -121,6 +123,7 @@ export function useWrapDocument(canvasSize: number): WrapDocument {
   // canvas out for writing.
   const paintCache = useRef(new Map<number, ImageData>())
   const [contentTick, setContentTick] = useState(0)
+  const [paintRevision, setPaintRevision] = useState(0)
 
   const selected = layers.find((l) => l.id === selectedId) ?? null
   const paintLayers = layers.filter((l): l is PaintLayer => l.kind === 'paint')
@@ -347,6 +350,7 @@ export function useWrapDocument(canvasSize: number): WrapDocument {
 
   const notePaint = useCallback(() => {
     paintCache.current.delete(activePaintLayer.id)
+    setPaintRevision((n) => n + 1)
   }, [activePaintLayer])
 
   const undo = useCallback(() => {
@@ -394,6 +398,7 @@ export function useWrapDocument(canvasSize: number): WrapDocument {
     loadDesign,
     contentTick,
     notePaint,
+    paintRevision,
     exportCanvas,
   }
 }

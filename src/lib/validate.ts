@@ -9,8 +9,7 @@ export interface ValidationResult {
   checks: ValidationCheck[]
 }
 
-// Strip any extension we might emit, so a JPEG fallback name is not judged
-// against the filename pattern with its dot still attached.
+// Strip the PNG extension so the filename pattern is judged on the base name.
 const EXTENSION_RE = /\.(png|jpe?g)$/i
 
 export function validateFileName(name: string): boolean {
@@ -33,6 +32,30 @@ export function sanitizeBaseName(name: string): string {
 
 export function sanitizeFileName(name: string): string {
   return sanitizeBaseName(name) + '.png'
+}
+
+const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
+
+/** True when the bytes start with the PNG file signature. */
+export function hasPngSignature(bytes: ArrayBuffer | Uint8Array): boolean {
+  const view = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)
+  if (view.length < PNG_SIGNATURE.length) return false
+  return PNG_SIGNATURE.every((b, i) => view[i] === b)
+}
+
+/**
+ * Browsers sometimes report an empty MIME type. Treat the file as PNG when
+ * the type is missing and the name or signature says so.
+ */
+export function resolveImageType(
+  type: string,
+  fileName: string,
+  bytes?: ArrayBuffer | Uint8Array,
+): string {
+  if (type) return type
+  if (bytes && hasPngSignature(bytes)) return 'image/png'
+  if (/\.png$/i.test(fileName)) return 'image/png'
+  return type
 }
 
 export function validateImage(
@@ -103,7 +126,7 @@ function toBlob(c: HTMLCanvasElement, type: string, q?: number): Promise<Blob> {
   )
 }
 
-// Try progressively smaller/lossier encodings until the result fits Tesla's 1 MB cap.
+// Tesla requires PNG. Try the document size, then 512, and never emit JPEG.
 export async function exportUnder1MB(
   canvas: HTMLCanvasElement,
 ): Promise<ExportResult> {
@@ -125,44 +148,17 @@ export async function exportUnder1MB(
         ' KB)',
     }
   const png512 = await toBlob(scaledCanvas(canvas, 512, false), 'image/png')
-  if (png512.size <= max)
-    return {
-      blob: png512,
-      width: 512,
-      height: 512,
-      format: 'image/png',
-      bytes: png512.size,
-      note: '512x512 PNG (' + Math.round(png512.size / 1024) + ' KB)',
-    }
-  const c512w = scaledCanvas(canvas, 512, true)
-  // Track the format alongside the blob: if no JPEG rung beats the 512 PNG we
-  // must not hand back PNG bytes labelled as JPEG.
-  let last = { blob: png512, format: 'image/png' }
-  for (const q of [0.92, 0.85, 0.75, 0.65, 0.55, 0.45, 0.35]) {
-    const jpg = await toBlob(c512w, 'image/jpeg', q)
-    if (jpg.size < last.blob.size) last = { blob: jpg, format: 'image/jpeg' }
-    if (jpg.size <= max)
-      return {
-        blob: jpg,
-        width: 512,
-        height: 512,
-        format: 'image/jpeg',
-        bytes: jpg.size,
-        note:
-          '512x512 JPEG q' + q + ' (' + Math.round(jpg.size / 1024) + ' KB)',
-      }
-  }
   return {
-    blob: last.blob,
+    blob: png512,
     width: 512,
     height: 512,
-    format: last.format,
-    bytes: last.blob.size,
+    format: 'image/png',
+    bytes: png512.size,
     note:
-      '512x512 ' +
-      (last.format === 'image/jpeg' ? 'JPEG' : 'PNG') +
-      ' (' +
-      Math.round(last.blob.size / 1024) +
-      ' KB, OVER 1 MB)',
+      '512x512 PNG (' +
+      Math.round(png512.size / 1024) +
+      ' KB' +
+      (png512.size <= max ? '' : ', OVER 1 MB') +
+      ')',
   }
 }

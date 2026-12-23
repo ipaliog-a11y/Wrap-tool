@@ -76,7 +76,6 @@ const ICON_CATEGORIES: IconCategory[] = [
       ['🚦', ['traffic', 'light']],
       ['🅿️', ['parking', 'park']],
       ['🔑', ['key', 'keyring']],
-      ['⚙️', ['gear', 'cog', 'engine']],
       ['⚡', ['bolt', 'electric', 'tesla lightning']],
       ['🔋', ['battery', 'charge']],
       ['🚘', ['car', 'vehicle']],
